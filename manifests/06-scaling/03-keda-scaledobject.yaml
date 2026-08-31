@@ -1,0 +1,41 @@
+# KEDA: scale on queue depth, and scale to ZERO.
+# A worker polling SQS may sit at 5% CPU with 40,000 messages backed up -
+# CPU autoscaling would never react. Queue depth is the correct signal.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: order-worker
+spec:
+  scaleTargetRef:
+    name: order-worker         # the Deployment name
+  pollingInterval: 30
+  cooldownPeriod: 300
+  minReplicaCount: 0           # SCALE TO ZERO (KEDA handles the 0<->1 hop;
+  maxReplicaCount: 50          # an HPA alone cannot go below 1)
+  triggers:
+    - type: aws-sqs-queue
+      metadata:
+        queueURL: https://sqs.REGION.amazonaws.com/ACCOUNT_ID/orders
+        queueLength: "30"      # one pod per 30 messages
+        awsRegion: "ap-south-1"
+        identityOwner: "operator"    # use the KEDA operator's IRSA role
+    - type: kafka
+      metadata:
+        bootstrapServers: kafka.internal:9092
+        topic: orders
+        consumerGroup: order-workers
+        lagThreshold: "100"
+        offsetResetPolicy: latest
+    - type: cpu
+      metricType: Utilization
+      metadata: {value: "70"}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies:
+            - {type: Percent, value: 100, periodSeconds: 15}
+            - {type: Pods,    value: 4,   periodSeconds: 15}
+        scaleDown:
+          stabilizationWindowSeconds: 300

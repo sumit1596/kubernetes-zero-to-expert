@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="en" data-root="">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson &middot; Kubernetes: Zero to Expert</title>
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>&#9096;</text></svg>">
+<link rel="stylesheet" href="assets/css/style.css?v=a8746339">
+<style>
+  /* ---- lesson-specific chrome ---- */
+  .lesson-hero {
+    position: relative;
+    margin: -34px -24px 34px;
+    padding: 36px 24px 0;
+  }
+  @media (min-width: 1120px) { .lesson-hero { margin-left: 0; margin-right: 0; padding-left: 0; padding-right: 0; } }
+
+  .lvl-chip {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+    padding: 6px 13px; border-radius: 999px; margin-bottom: 14px;
+  }
+  .lvl-chip::before {
+    content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+  }
+  .lvl-chip.b { background: var(--green-soft);  color: var(--green); }
+  .lvl-chip.i { background: var(--cyan-soft);   color: var(--cyan); }
+  .lvl-chip.a { background: var(--amber-soft);  color: var(--amber); }
+  .lvl-chip.e { background: var(--purple-soft); color: var(--purple); }
+
+  /* lesson counter rail under the header */
+  .lesson-rail {
+    display: flex; align-items: center; gap: 3px;
+    margin: 18px 0 0; padding-bottom: 24px;
+  }
+  .lesson-rail i {
+    flex: 1; height: 3px; border-radius: 2px; background: var(--border);
+    transition: background var(--med) var(--ease);
+  }
+  .lesson-rail i.past { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+  .lesson-rail i.here { background: var(--grad); box-shadow: 0 0 10px var(--accent); }
+
+  /* TOC progress rail */
+  .toc-wrap { position: relative; }
+  .toc-prog {
+    position: absolute; left: 0; top: 0; width: 2px;
+    background: var(--grad); border-radius: 2px;
+    transition: height .2s var(--ease), top .2s var(--ease);
+    pointer-events: none;
+  }
+
+  /* mark-complete */
+  .done-row {
+    display: flex; gap: 12px; flex-wrap: wrap; align-items: center;
+    margin-top: 26px; padding-top: 26px; border-top: 1px solid var(--border);
+  }
+  .done-btn {
+    display: inline-flex; align-items: center; gap: 10px;
+    padding: 12px 22px; border-radius: 12px; font-size: 14.5px; font-weight: 600;
+    border: 1px solid var(--border-strong); background: var(--glass); color: var(--text);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    transition: all var(--med) var(--ease);
+  }
+  .done-btn:hover { border-color: var(--accent); color: var(--accent); box-shadow: var(--glow); }
+  .done-btn.is-done {
+    background: var(--grad); border-color: transparent; color: #fff;
+    box-shadow: 0 8px 26px -8px rgba(124,108,255,.6);
+  }
+  .done-btn .box {
+    width: 19px; height: 19px; border-radius: 6px; flex: none;
+    border: 1.8px solid currentColor; display: grid; place-items: center;
+  }
+  .done-btn .box svg { width: 12px; height: 12px; opacity: 0; transition: opacity var(--fast) var(--ease); }
+  .done-btn.is-done .box { background: rgba(255,255,255,.22); border-color: transparent; }
+  .done-btn.is-done .box svg { opacity: 1; }
+
+  /* back to top */
+  .totop {
+    position: fixed; right: 24px; bottom: 24px; z-index: 90;
+    width: 44px; height: 44px; border-radius: 13px;
+    display: grid; place-items: center;
+    background: var(--glass-strong); border: 1px solid var(--border-strong);
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    color: var(--text-muted); box-shadow: var(--shadow-md);
+    opacity: 0; pointer-events: none; transform: translateY(10px);
+    transition: opacity var(--med) var(--ease), transform var(--med) var(--spring),
+                color var(--fast) var(--ease), border-color var(--fast) var(--ease);
+  }
+  .totop.show { opacity: 1; pointer-events: auto; transform: none; }
+  .totop:hover { color: var(--accent); border-color: var(--accent); }
+  @media (max-width: 700px) { .totop { right: 14px; bottom: 14px; } }
+
+  /* keyboard hint */
+  .kbd-hint {
+    display: flex; gap: 18px; flex-wrap: wrap;
+    margin-top: 20px; font-size: 12.2px; color: var(--text-faint);
+  }
+  .kbd-hint span { display: inline-flex; align-items: center; gap: 6px; }
+  @media (max-width: 700px) { .kbd-hint { display: none; } }
+
+  /* mobile "on this page" — the sidebar TOC is hidden below 1120px */
+  .toc-mobile { margin: 0 0 30px; }
+  @media (min-width: 1120px) { .toc-mobile { display: none; } }
+  .toc-mobile details {
+    border: 1px solid var(--border); border-radius: var(--radius-sm);
+    background: var(--glass); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    overflow: hidden;
+  }
+  .toc-mobile summary {
+    cursor: pointer; padding: 13px 16px; font-size: 13.5px; font-weight: 600;
+    display: flex; align-items: center; gap: 10px; list-style: none;
+    color: var(--text-muted);
+  }
+  .toc-mobile summary::-webkit-details-marker { display: none; }
+  .toc-mobile summary::after {
+    content: ""; margin-left: auto;
+    width: 7px; height: 7px;
+    border-right: 1.8px solid var(--accent); border-bottom: 1.8px solid var(--accent);
+    transform: rotate(45deg); transition: transform var(--med) var(--spring);
+  }
+  .toc-mobile details[open] summary::after { transform: rotate(-135deg); }
+  .toc-mobile ol { margin: 0; padding: 0 16px 14px 34px; }
+  .toc-mobile li { margin: 5px 0; font-size: 13.5px; }
+  .toc-mobile li.h3 { padding-left: 12px; font-size: 12.8px; }
+  .toc-mobile a { color: var(--text-muted); }
+  .toc-mobile a:hover { color: var(--accent); }
+
+  .loading { display: flex; align-items: center; gap: 12px; color: var(--text-faint); padding: 40px 0; }
+  .spin {
+    width: 18px; height: 18px; border-radius: 50%;
+    border: 2px solid var(--border); border-top-color: var(--accent);
+    animation: rot .7s linear infinite;
+  }
+  @keyframes rot { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+
+<div class="layout">
+  <article class="prose fade" id="content" role="main">
+    <div class="loading"><span class="spin"></span> Loading lesson…</div>
+  </article>
+
+  <aside class="toc" id="toc" aria-label="On this page"></aside>
+</div>
+
+<button class="totop" id="totop" type="button" aria-label="Back to top">
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V6M5 12l7-7 7 7"/></svg>
+</button>
+
+<script src="assets/js/curriculum.js?v=d20f7bea"></script>
+<script src="assets/js/md.js?v=2403894b"></script>
+<script src="assets/js/app.js?v=87a32c5d"></script>
+<script>
+(function () {
+  mountTopbar('curriculum');
+  wireReadingBar();
+
+  var params  = new URLSearchParams(location.search);
+  var id      = params.get('id');
+  var content = document.getElementById('content');
+  var tocEl   = document.getElementById('toc');
+
+  var idx = id ? lessonIndex(id) : -1;
+
+  if (idx === -1) {
+    content.innerHTML =
+      '<h1>Lesson not found</h1>' +
+      '<p class="muted">The lesson id <code>' + escHtml(id || '(none)') + '</code> is not in the curriculum.</p>' +
+      '<p><a class="btn btn-primary" href="index.html" style="margin-top:12px">Back to the index</a></p>';
+    mountFooter();
+    return;
+  }
+
+  var lesson = LESSONS[idx];
+  var prev   = idx > 0 ? LESSONS[idx - 1] : null;
+  var next   = idx < LESSONS.length - 1 ? LESSONS[idx + 1] : null;
+  var lv     = levelOf(lesson.lvl);
+
+  document.title = lesson.title + ' · Kubernetes: Zero to Expert';
+
+  loadText(lesson.file)
+    .then(render)
+    .catch(function (err) {
+      content.innerHTML =
+        '<h1>' + escHtml(lesson.title) + '</h1>' +
+        '<div class="alert alert-warning">' +
+          '<div class="alert-title"><span aria-hidden="true">&#9888;</span>Could not load the lesson file</div>' +
+          '<p><code>' + escHtml(lesson.file) + '</code> &mdash; ' + escHtml(err.message) + '</p>' +
+          '<p>If you opened this page straight from the filesystem, your browser blocks ' +
+          '<code>fetch()</code> on <code>file://</code> URLs. Start a local server instead:</p>' +
+          '<pre><code>cd k8s-guide\npython3 -m http.server 8080</code></pre>' +
+          '<p>Then open <code>http://localhost:8080/</code>. You can also ' +
+          '<a href="' + lesson.file + '">read the Markdown file directly</a>.</p>' +
+        '</div>';
+      buildNav();
+      mountFooter();
+    });
+
+  /* ---------------------------------------------------------------- render */
+  function render(src) {
+    src = stripNavRows(src);
+
+    var head =
+      '<div class="lesson-hero">' +
+        '<div class="crumbs">' +
+          '<a href="index.html">Home</a> <span>/</span> ' +
+          '<a href="index.html#curriculum">' + lv.name + '</a> <span>/</span> ' +
+          '<span>Lesson ' + (idx + 1) + ' of ' + LESSONS.length + '</span>' +
+        '</div>' +
+        '<span class="lvl-chip ' + lv.tag + '">' + lv.name + '</span>' +
+      '</div>';
+
+    var meta =
+      '<div class="lesson-meta">' +
+        '<span class="pill">' + lesson.min + ' min read</span>' +
+        (lesson.demo ? '<a class="pill lab" href="' + lesson.demo + '">▶ Open simulator</a>' : '') +
+        (lesson.lab ? '<span class="pill lab">Hands-on</span>' : '') +
+        '<a class="pill" href="' + lesson.file + '">View source .md</a>' +
+        '<span style="flex:1"></span>' +
+        '<span class="pill">' + (idx + 1) + ' / ' + LESSONS.length + '</span>' +
+      '</div>' +
+      '<div class="lesson-rail" aria-hidden="true">' +
+        LESSONS.map(function (_, n) {
+          return '<i class="' + (n < idx ? 'past' : n === idx ? 'here' : '') + '"></i>';
+        }).join('') +
+      '</div>';
+
+    content.innerHTML = head + MD.render(src);
+
+    // slot the meta row in right after the H1 so it reads naturally
+    var h1 = content.querySelector('h1');
+    if (h1) h1.insertAdjacentHTML('afterend', meta);
+
+    fixRelativeLinks();
+    buildToc(src);
+    buildNav();
+    wireCopyButtons(content);
+    highlightAll(content);
+    wireReveal();
+    mountFooter();
+
+    if (location.hash) {
+      var t = document.getElementById(location.hash.slice(1));
+      if (t) setTimeout(function () { t.scrollIntoView(); }, 60);
+    }
+  }
+
+  /* Each lesson .md carries a nav row for GitHub readers:
+       [<- Previous: X](..) · [All Lessons](../../index.md) · [Next: Y ->](..)
+     This page renders its own richer navigation, so drop those rows (and any
+     horizontal rule that only existed to separate them). */
+  function stripNavRows(src) {
+    var lines = src.split('\n');
+    var keep = lines.map(function (line) {
+      return !/\[[^\]]*All Lessons[^\]]*\]\(/.test(line);
+    });
+    lines.forEach(function (line, i) {
+      if (keep[i]) return;
+      [i - 1, i - 2, i + 1, i + 2].forEach(function (j) {
+        if (j < 0 || j >= lines.length) return;
+        if (lines[j].trim() === '---') keep[j] = false;
+      });
+    });
+    return lines.filter(function (_, i) { return keep[i]; }).join('\n');
+  }
+
+  /* Lesson .md files live in lessons/<level>/ — rewrite their relative links
+     so they resolve from this page, which sits at the site root. */
+  function fixRelativeLinks() {
+    var dir = lesson.file.replace(/[^/]+$/, '');
+    content.querySelectorAll('a[href]').forEach(function (a) {
+      var href = a.getAttribute('href');
+      if (!href || /^(https?:|mailto:|#|\/)/.test(href)) return;
+      if (a.closest('.lesson-meta') || a.closest('.crumbs')) return;
+
+      var norm = normalise(dir + href);
+      var target = LESSONS.find(function (l) { return l.file === norm; });
+      if (target) { a.setAttribute('href', 'lesson.html?id=' + target.id); return; }
+      a.setAttribute('href', norm);
+    });
+    content.querySelectorAll('img[src]').forEach(function (img) {
+      var s = img.getAttribute('src');
+      if (s && !/^(https?:|data:|\/)/.test(s)) img.setAttribute('src', normalise(dir + s));
+    });
+  }
+
+  function normalise(p) {
+    var out = [];
+    p.split('/').forEach(function (seg) {
+      if (seg === '.' || seg === '') return;
+      if (seg === '..') out.pop(); else out.push(seg);
+    });
+    return out.join('/');
+  }
+
+  /* ------------------------------------------------------------------- TOC */
+  function buildToc(src) {
+    var items = MD.toc(src);
+    if (items.length < 3) { tocEl.innerHTML = ''; return; }
+
+    /* mobile: a collapsible list right under the lesson meta, since the
+       sidebar TOC is hidden below 1120px */
+    var mob = document.createElement('div');
+    mob.className = 'toc-mobile';
+    mob.innerHTML =
+      '<details><summary>' +
+        '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>' +
+        'On this page <span style="color:var(--text-faint);font-weight:500">· ' + items.length + ' sections</span>' +
+      '</summary><ol>' +
+        items.map(function (it) {
+          return '<li class="' + (it.level === 3 ? 'h3' : '') + '">' +
+                 '<a href="#' + it.slug + '">' + escHtml(it.text) + '</a></li>';
+        }).join('') +
+      '</ol></details>';
+
+    var anchor = content.querySelector('.lesson-rail') || content.querySelector('.lesson-meta');
+    if (anchor) anchor.insertAdjacentElement('afterend', mob);
+    mob.querySelectorAll('a').forEach(function (a) {
+      a.addEventListener('click', function () { mob.querySelector('details').open = false; });
+    });
+
+    tocEl.innerHTML =
+      '<h4>On this page</h4>' +
+      '<div class="toc-wrap"><div class="toc-prog" id="tocprog"></div>' +
+        items.map(function (it) {
+          return '<a href="#' + it.slug + '" class="' + (it.level === 3 ? 'h3' : '') + '">' +
+                 escHtml(it.text) + '</a>';
+        }).join('') +
+      '</div>';
+
+    var links = Array.prototype.slice.call(tocEl.querySelectorAll('a'));
+    var heads = links.map(function (a) { return document.getElementById(a.getAttribute('href').slice(1)); });
+    var prog  = document.getElementById('tocprog');
+
+    var tick = function () {
+      var best = 0;
+      heads.forEach(function (h, i) {
+        if (h && h.getBoundingClientRect().top <= 120) best = i;
+      });
+      links.forEach(function (a, i) { a.classList.toggle('active', i === best); });
+
+      // move the gradient rail to the active entry
+      var a = links[best];
+      if (a && prog) {
+        prog.style.top = a.offsetTop + 'px';
+        prog.style.height = a.offsetHeight + 'px';
+      }
+    };
+    window.addEventListener('scroll', tick, { passive: true });
+    window.addEventListener('resize', tick);
+    tick();
+  }
+
+  /* ------------------------------------------------------------------- nav */
+  function buildNav() {
+    var nav = document.createElement('div');
+    nav.className = 'pagenav';
+    nav.innerHTML =
+      (prev
+        ? '<a href="lesson.html?id=' + prev.id + '"><span class="dir">&larr; Previous</span>' +
+          '<span class="ttl">' + escHtml(prev.title) + '</span></a>'
+        : '<div class="spacer"></div>') +
+      (next
+        ? '<a class="next" href="lesson.html?id=' + next.id + '"><span class="dir">Next &rarr;</span>' +
+          '<span class="ttl">' + escHtml(next.title) + '</span></a>'
+        : '<a class="next" href="index.html"><span class="dir">Finished &#127881;</span>' +
+          '<span class="ttl">Back to the curriculum</span></a>');
+    content.appendChild(nav);
+
+    /* mark complete + back home */
+    var row = document.createElement('div');
+    row.className = 'done-row';
+
+    var doneBtn = document.createElement('button');
+    doneBtn.type = 'button';
+    var paint = function () {
+      var d = Progress.has(lesson.id);
+      doneBtn.className = 'done-btn' + (d ? ' is-done' : '');
+      doneBtn.innerHTML =
+        '<span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5.5 5.5L20 6.5"/></svg></span>' +
+        (d ? 'Completed' : 'Mark as complete');
+    };
+    paint();
+    doneBtn.addEventListener('click', function () {
+      var d = Progress.toggle(lesson.id);
+      paint();
+      toast(d ? 'Marked complete — ' + Progress.count() + ' of ' + LESSONS.length
+              : 'Marked incomplete');
+    });
+
+    var home = document.createElement('a');
+    home.className = 'backhome';
+    home.href = 'index.html';
+    home.innerHTML =
+      '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/></svg>' +
+      'All lessons';
+
+    row.appendChild(doneBtn);
+    row.appendChild(home);
+
+    var hint = document.createElement('div');
+    hint.className = 'kbd-hint';
+    hint.innerHTML =
+      '<span><kbd>←</kbd><kbd>→</kbd> previous / next lesson</span>' +
+      '<span><kbd>' + (isMac() ? '⌘' : 'Ctrl') + '</kbd><kbd>K</kbd> search everything</span>' +
+      '<span><kbd>T</kbd> back to top</span>';
+
+    content.appendChild(row);
+    content.appendChild(hint);
+  }
+
+  /* --------------------------------------------------------- back to top */
+  var totop = document.getElementById('totop');
+  var onScroll = function () { totop.classList.toggle('show', window.scrollY > 700); };
+  window.addEventListener('scroll', onScroll, { passive: true });
+  totop.addEventListener('click', function () { window.scrollTo({ top: 0, behavior: 'smooth' }); });
+  onScroll();
+
+  /* ------------------------------------------------------------ shortcuts */
+  document.addEventListener('keydown', function (e) {
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (document.getElementById('cmdk').classList.contains('open')) return;
+
+    if (e.key === 'ArrowLeft'  && prev) location.href = 'lesson.html?id=' + prev.id;
+    if (e.key === 'ArrowRight' && next) location.href = 'lesson.html?id=' + next.id;
+    if (e.key.toLowerCase() === 't') window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,49 @@
+# Priority classes. Keep to three or four with clear meanings - preemption
+# is disruptive and easy to get wrong.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: production-critical
+value: 1000000
+globalDefault: false
+preemptionPolicy: PreemptLowerPriority
+description: "Customer-facing services"
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: batch
+value: 100
+globalDefault: false
+preemptionPolicy: Never        # wait for capacity, never displace others
+description: "Batch jobs and background processing"
+---
+# Overprovisioning: placeholder pods that reserve capacity doing nothing.
+# When a real pod needs room it preempts them INSTANTLY (about 1 second),
+# instead of waiting 40s-3min for a new node to boot.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: overprovisioning
+value: -1
+globalDefault: false
+description: "Placeholder pods that are preempted first"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: overprovisioning
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: overprovisioning}}
+  template:
+    metadata: {labels: {app: overprovisioning}}
+    spec:
+      priorityClassName: overprovisioning
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause:3.9
+          resources:
+            requests: {cpu: "1", memory: 2Gi}

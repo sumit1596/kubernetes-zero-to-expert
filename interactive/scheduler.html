@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scheduler Simulator · Kubernetes: Zero to Expert</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>&#9096;</text></svg>">
+<link rel="stylesheet" href="../assets/css/style.css?v=a8746339">
+<style>
+  .nodes { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+  .node {
+    border: 1.5px solid var(--border); border-radius: var(--radius);
+    background: var(--bg-elev); padding: 12px; transition: border-color .2s, box-shadow .2s;
+  }
+  .node.eligible { border-color: var(--green); }
+  .node.rejected { border-color: var(--red); opacity: .62; }
+  .node.winner   { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+  .node h4 { margin: 0 0 3px; font-size: 13.5px; display: flex; align-items: center; gap: 7px; }
+  .node .zone { font-size: 10.5px; color: var(--text-faint); font-family: var(--mono); }
+  .node .taint {
+    display: inline-block; font-size: 9.5px; font-family: var(--mono); margin-top: 5px;
+    background: var(--amber-soft); color: var(--amber); padding: 2px 6px; border-radius: 4px;
+  }
+  .node .verdict { font-size: 11.5px; margin-top: 8px; font-weight: 650; line-height: 1.4; }
+  .node.eligible .verdict { color: var(--green); }
+  .node.rejected .verdict { color: var(--red); }
+  .node.winner   .verdict { color: var(--accent); }
+
+  .bar { height: 8px; border-radius: 4px; background: var(--bg-sunken); overflow: hidden; margin: 3px 0 7px; }
+  .bar i { display: block; height: 100%; background: var(--cyan); transition: width .35s ease; }
+  .bar i.over { background: var(--red); }
+  .bar i.new  { background: var(--accent); }
+  .barlabel { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--text-faint); font-family: var(--mono); }
+
+  .placed { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; min-height: 20px; }
+  .chip {
+    font-size: 9.5px; font-family: var(--mono); padding: 2px 6px; border-radius: 4px;
+    background: var(--bg-sunken); color: var(--text-muted); border: 1px solid var(--border);
+  }
+  .chip.mine { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+
+  .scorebar { height: 5px; border-radius: 3px; background: var(--bg-sunken); margin-top: 6px; overflow: hidden; }
+  .scorebar i { display: block; height: 100%; background: var(--accent); transition: width .35s; }
+
+  .podform { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 14px; }
+  .podform label { display: block; font-size: 11px; font-weight: 700; letter-spacing: .05em;
+                   text-transform: uppercase; color: var(--text-faint); margin-bottom: 4px; }
+  .podform select, .podform input { width: 100%; }
+</style>
+</head>
+<body>
+
+<div class="layout" style="grid-template-columns:1fr">
+<article class="prose fade" style="max-width:1000px">
+
+  <div class="crumbs">
+    <a href="../index.html">Home</a> <span>/</span>
+    <a href="index.html">Playground</a> <span>/</span>
+    <span>Scheduler Simulator</span>
+  </div>
+
+  <h1>Where will this pod go?</h1>
+
+  <p class="muted">
+    The scheduler runs two phases for every pod: <strong>filter</strong> out nodes that cannot work, then
+    <strong>score</strong> the survivors and pick the best. Change the pod below and watch the decision change.
+    This is Lessons <a href="../lesson.html?id=22-resources">22</a> and
+    <a href="../lesson.html?id=25-scheduling">25</a>.
+  </p>
+
+  <div class="demo">
+    <div class="demo-head">Pod spec</div>
+    <div class="demo-body">
+      <div class="podform">
+        <div>
+          <label for="cpu">CPU request</label>
+          <select id="cpu">
+            <option value="100">100m</option>
+            <option value="500" selected>500m</option>
+            <option value="1000">1000m (1 core)</option>
+            <option value="2000">2000m (2 cores)</option>
+            <option value="6000">6000m (6 cores)</option>
+          </select>
+        </div>
+        <div>
+          <label for="mem">Memory request</label>
+          <select id="mem">
+            <option value="256">256Mi</option>
+            <option value="1024" selected>1Gi</option>
+            <option value="4096">4Gi</option>
+            <option value="12288">12Gi</option>
+          </select>
+        </div>
+        <div>
+          <label for="sel">nodeSelector</label>
+          <select id="sel">
+            <option value="">(none)</option>
+            <option value="disktype=ssd">disktype=ssd</option>
+            <option value="gpu=true">gpu=true</option>
+          </select>
+        </div>
+        <div>
+          <label for="tol">Toleration</label>
+          <select id="tol">
+            <option value="">(none)</option>
+            <option value="dedicated=gpu">dedicated=gpu</option>
+            <option value="*">tolerate everything</option>
+          </select>
+        </div>
+        <div>
+          <label for="spread">Topology spread</label>
+          <select id="spread">
+            <option value="none">off</option>
+            <option value="zone">across zones, maxSkew 1</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button class="ctl" id="schedule" type="button">Schedule this pod</button>
+        <button class="ctl sec" id="clear" type="button">Reset cluster</button>
+        <span class="field muted" id="count"></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="demo">
+    <div class="demo-head">Nodes</div>
+    <div class="demo-body">
+      <div class="nodes" id="nodes"></div>
+    </div>
+    <div class="demo-foot" id="verdict">
+      Choose a pod spec and press <strong>Schedule this pod</strong>.
+    </div>
+  </div>
+
+  <h2>What the phases actually do</h2>
+
+  <h3>Phase 1 — Filtering (hard pass/fail)</h3>
+  <p>Each predicate eliminates nodes. If <strong>zero</strong> survive, the pod stays <code>Pending</code> and
+     the scheduler writes a <code>FailedScheduling</code> event listing exactly how many nodes failed for each reason.</p>
+
+  <div class="tablewrap"><table>
+    <thead><tr><th>Filter</th><th>Rejects a node when</th></tr></thead>
+    <tbody>
+      <tr><td><code>PodFitsResources</code></td><td>Sum of pod <strong>requests</strong> exceeds remaining allocatable</td></tr>
+      <tr><td><code>NodeSelector</code> / <code>NodeAffinity</code></td><td>Node labels do not match</td></tr>
+      <tr><td><code>TaintToleration</code></td><td>Node has a <code>NoSchedule</code> taint the pod does not tolerate</td></tr>
+      <tr><td><code>VolumeBinding</code></td><td>The volume cannot attach here (wrong AZ)</td></tr>
+      <tr><td><code>PodTopologySpread</code></td><td>Placing here would exceed <code>maxSkew</code></td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Phase 2 — Scoring (0–100, highest wins)</h3>
+  <p>Survivors are ranked. <code>LeastAllocated</code> prefers emptier nodes (spreading load),
+     <code>ImageLocality</code> prefers nodes that already cached the image, and topology spread
+     prefers whichever placement is most even.</p>
+
+  <div class="alert alert-important">
+    <div class="alert-title"><span aria-hidden="true">&#10024;</span>IMPORTANT</div>
+    <p>The scheduler only ever looks at <strong>requests</strong>, never at actual usage. A node whose pods
+      request 100m each but really burn 900m each looks almost empty to the scheduler — so it keeps piling
+      work on, and the node melts. Honest requests are the single most impactful thing you can set.</p>
+  </div>
+
+  <div class="alert alert-note">
+    <div class="alert-title"><span aria-hidden="true">&#9432;</span>NOTE</div>
+    <p>Scheduling is a <strong>one-time decision</strong>. The scheduler will not move a running pod because the
+      cluster became unbalanced later. Rebalancing requires eviction — manually, or with the
+      <code>descheduler</code> add-on, or via Karpenter consolidation.</p>
+  </div>
+
+  <div class="pagenav">
+    <a href="index.html"><span class="dir">&larr; Back</span><span class="ttl">All simulators</span></a>
+    <a class="next" href="../lesson.html?id=25-scheduling"><span class="dir">Read the lesson &rarr;</span><span class="ttl">Scheduling: Affinity, Taints &amp; Spread</span></a>
+  </div>
+
+  <a class="backhome" href="../index.html">&#8962; Back to all lessons</a>
+</article>
+</div>
+
+<script src="../assets/js/app.js?v=87a32c5d"></script>
+<script>
+(function () {
+  mountTopbar('interactive');
+
+  var BASE = [
+    { name: 'node-1', zone: 'ap-south-1a', cpu: 4000, mem: 16384, labels: {disktype:'ssd'},           taint: null },
+    { name: 'node-2', zone: 'ap-south-1a', cpu: 4000, mem: 16384, labels: {},                          taint: null },
+    { name: 'node-3', zone: 'ap-south-1b', cpu: 8000, mem: 32768, labels: {disktype:'ssd'},           taint: null },
+    { name: 'node-4', zone: 'ap-south-1b', cpu: 2000, mem: 8192,  labels: {},                          taint: null },
+    { name: 'node-5', zone: 'ap-south-1c', cpu: 8000, mem: 32768, labels: {gpu:'true'},                taint: 'dedicated=gpu' },
+    { name: 'node-6', zone: 'ap-south-1c', cpu: 4000, mem: 16384, labels: {},                          taint: null }
+  ];
+
+  var nodes, placed;
+
+  function reset() {
+    nodes = BASE.map(function (n) {
+      return Object.assign({}, n, {
+        usedCpu: Math.round(n.cpu * (0.15 + Math.random() * 0.3)),
+        usedMem: Math.round(n.mem * (0.15 + Math.random() * 0.3)),
+        mine: []
+      });
+    });
+    placed = 0;
+    render(null);
+    document.getElementById('verdict').innerHTML =
+      'Choose a pod spec and press <strong>Schedule this pod</strong>.';
+  }
+
+  function pod() {
+    return {
+      cpu: +document.getElementById('cpu').value,
+      mem: +document.getElementById('mem').value,
+      sel: document.getElementById('sel').value,
+      tol: document.getElementById('tol').value,
+      spread: document.getElementById('spread').value
+    };
+  }
+
+  /* ---------- filtering ---------- */
+  function filter(p) {
+    // zone counts for topology spread
+    var zoneCount = {};
+    nodes.forEach(function (n) { zoneCount[n.zone] = (zoneCount[n.zone] || 0) + n.mine.length; });
+    var minZone = Math.min.apply(null, Object.values(zoneCount));
+
+    return nodes.map(function (n) {
+      var reasons = [];
+
+      if (n.usedCpu + p.cpu > n.cpu) {
+        reasons.push('Insufficient cpu (' + (n.cpu - n.usedCpu) + 'm free, needs ' + p.cpu + 'm)');
+      }
+      if (n.usedMem + p.mem > n.mem) {
+        reasons.push('Insufficient memory (' + (n.mem - n.usedMem) + 'Mi free, needs ' + p.mem + 'Mi)');
+      }
+      if (p.sel) {
+        var kv = p.sel.split('=');
+        if (n.labels[kv[0]] !== kv[1]) reasons.push("didn't match node selector " + p.sel);
+      }
+      if (n.taint) {
+        var tolerated = p.tol === '*' || p.tol === n.taint;
+        if (!tolerated) reasons.push('untolerated taint {' + n.taint + ':NoSchedule}');
+      }
+      if (p.spread === 'zone') {
+        var after = (zoneCount[n.zone] || 0) + 1;
+        if (after - minZone > 1) reasons.push("didn't match pod topology spread constraints (maxSkew 1)");
+      }
+
+      return { node: n, ok: reasons.length === 0, reasons: reasons };
+    });
+  }
+
+  /* ---------- scoring ---------- */
+  function score(n, p) {
+    // LeastAllocated: prefer nodes with more free capacity after placement
+    var cpuFree = (n.cpu - n.usedCpu - p.cpu) / n.cpu;
+    var memFree = (n.mem - n.usedMem - p.mem) / n.mem;
+    var least = ((cpuFree + memFree) / 2) * 100;
+
+    // Balanced allocation: prefer nodes where cpu and mem usage stay similar
+    var cpuUse = (n.usedCpu + p.cpu) / n.cpu;
+    var memUse = (n.usedMem + p.mem) / n.mem;
+    var balanced = (1 - Math.abs(cpuUse - memUse)) * 100;
+
+    return Math.round(least * 0.7 + balanced * 0.3);
+  }
+
+  /* ---------- render ---------- */
+  function render(result) {
+    var box = document.getElementById('nodes');
+    box.innerHTML = '';
+    var p = pod();
+
+    nodes.forEach(function (n) {
+      var r = result ? result.evaluated.find(function (e) { return e.node.name === n.name; }) : null;
+      var isWinner = result && result.winner && result.winner.name === n.name;
+
+      var cls = 'node';
+      if (r) cls += isWinner ? ' winner' : (r.ok ? ' eligible' : ' rejected');
+
+      var cpuPct = (n.usedCpu / n.cpu) * 100;
+      var memPct = (n.usedMem / n.mem) * 100;
+      var newCpuPct = isWinner ? (p.cpu / n.cpu) * 100 : 0;
+      var newMemPct = isWinner ? (p.mem / n.mem) * 100 : 0;
+
+      var el = document.createElement('div');
+      el.className = cls;
+      el.innerHTML =
+        '<h4>' + n.name + (n.taint ? ' <span class="taint">' + escHtml(n.taint) + '</span>' : '') + '</h4>' +
+        '<div class="zone">' + n.zone +
+          (Object.keys(n.labels).length
+            ? ' · ' + Object.entries(n.labels).map(function (kv) { return kv[0] + '=' + kv[1]; }).join(' ')
+            : '') +
+        '</div>' +
+
+        '<div style="margin-top:9px">' +
+          '<div class="barlabel"><span>CPU</span><span>' + n.usedCpu + '/' + n.cpu + 'm</span></div>' +
+          '<div class="bar">' +
+            '<i style="width:' + cpuPct + '%"></i>' +
+            (newCpuPct ? '<i class="new" style="width:' + newCpuPct + '%;margin-top:-8px;margin-left:' + cpuPct + '%"></i>' : '') +
+          '</div>' +
+          '<div class="barlabel"><span>Memory</span><span>' + n.usedMem + '/' + n.mem + 'Mi</span></div>' +
+          '<div class="bar">' +
+            '<i style="width:' + memPct + '%"></i>' +
+            (newMemPct ? '<i class="new" style="width:' + newMemPct + '%;margin-top:-8px;margin-left:' + memPct + '%"></i>' : '') +
+          '</div>' +
+        '</div>' +
+
+        (r
+          ? (r.ok
+              ? '<div class="verdict">' + (isWinner ? '&#9989; SELECTED · score ' + r.score : '&#10003; eligible · score ' + r.score) + '</div>' +
+                '<div class="scorebar"><i style="width:' + Math.max(2, r.score) + '%"></i></div>'
+              : '<div class="verdict">&#10007; ' + escHtml(r.reasons[0]) + '</div>')
+          : '') +
+
+        '<div class="placed">' +
+          n.mine.map(function (m) { return '<span class="chip mine">' + m + '</span>'; }).join('') +
+        '</div>';
+
+      box.appendChild(el);
+    });
+
+    document.getElementById('count').textContent =
+      placed ? placed + ' pod' + (placed === 1 ? '' : 's') + ' scheduled' : '';
+  }
+
+  /* ---------- schedule ---------- */
+  document.getElementById('schedule').addEventListener('click', function () {
+    var p = pod();
+    var evaluated = filter(p);
+    var eligible = evaluated.filter(function (e) { return e.ok; });
+    eligible.forEach(function (e) { e.score = score(e.node, p); });
+
+    var v = document.getElementById('verdict');
+
+    if (eligible.length === 0) {
+      // group reasons the way kubectl does
+      var counts = {};
+      evaluated.forEach(function (e) {
+        e.reasons.forEach(function (r) {
+          var key = r.replace(/\s*\([^)]*\)/, '');
+          counts[key] = (counts[key] || 0) + 1;
+        });
+      });
+      var summary = Object.entries(counts)
+        .map(function (kv) { return kv[1] + ' ' + kv[0]; })
+        .join(', ');
+
+      v.innerHTML =
+        '<strong style="color:var(--red)">Pod stays Pending.</strong> ' +
+        'This is exactly the event <code>kubectl describe pod</code> would show:' +
+        '<pre style="margin:8px 0 0"><code>Warning  FailedScheduling  0/' + nodes.length +
+        ' nodes are available: ' + escHtml(summary) + '.</code></pre>';
+
+      render({ evaluated: evaluated, winner: null });
+      return;
+    }
+
+    eligible.sort(function (a, b) { return b.score - a.score; });
+    var win = eligible[0];
+    var name = 'my-pod-' + (++placed);
+
+    win.node.usedCpu += p.cpu;
+    win.node.usedMem += p.mem;
+    win.node.mine.push(name);
+
+    v.innerHTML =
+      '<strong style="color:var(--accent)">Bound to ' + win.node.name + '</strong> — ' +
+      eligible.length + ' of ' + nodes.length + ' nodes passed filtering; ' +
+      win.node.name + ' scored highest (' + win.score + ').' +
+      (eligible.length > 1
+        ? ' Runner-up: ' + eligible[1].node.name + ' (' + eligible[1].score + ').'
+        : '') +
+      ' The scheduler wrote <code>spec.nodeName: ' + win.node.name + '</code>. From here the kubelet takes over.';
+
+    render({ evaluated: evaluated, winner: win.node });
+  });
+
+  document.getElementById('clear').addEventListener('click', reset);
+  ['cpu','mem','sel','tol','spread'].forEach(function (id) {
+    document.getElementById(id).addEventListener('change', function () { render(null); });
+  });
+
+  reset();
+  mountFooter();
+})();
+</script>
+</body>
+</html>

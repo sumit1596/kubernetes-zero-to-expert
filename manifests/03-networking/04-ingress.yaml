@@ -1,0 +1,39 @@
+# HTTP routing: one load balancer, many services.
+# REQUIRES an ingress controller to be installed - the object alone does nothing.
+#   kubectl apply -f 04-ingress.yaml
+#   kubectl get ingress storefront          # ADDRESS empty = no controller
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: storefront
+  annotations:
+    # DEFAULT IS ONLY 1m - this is the cause of every "upload returns 413" bug.
+    nginx.ingress.kubernetes.io/proxy-body-size: "20m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    # cert-manager issues and auto-renews the TLS certificate below
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+spec:
+  ingressClassName: nginx      # WHICH controller handles this Ingress
+  tls:
+    - hosts: [shop.example.com]
+      secretName: shop-tls     # cert-manager CREATES this Secret
+  rules:
+    - host: shop.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix   # segment-aware: /foo matches /foo/bar, not /foobar
+            backend:
+              service:
+                name: web      # must be in THIS namespace
+                port: {number: 80}
+    - host: api.example.com
+      http:
+        paths:
+          - path: /checkout
+            pathType: Prefix
+            backend:
+              service:
+                name: checkout
+                port: {number: 80}

@@ -1,0 +1,23 @@
+# A run-to-completion Job.
+#   kubectl apply -f 05-job.yaml
+#   kubectl wait --for=condition=complete job/hello-job --timeout=60s
+#   kubectl logs job/hello-job
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: hello-job
+spec:
+  backoffLimit: 3              # retries before the Job is marked Failed
+  activeDeadlineSeconds: 300   # hard wall-clock kill, overrides backoffLimit
+  ttlSecondsAfterFinished: 600 # auto-delete 10 min after finishing
+  completions: 1
+  parallelism: 1
+  template:
+    spec:
+      restartPolicy: Never     # REQUIRED: Never or OnFailure. Never "Always".
+      containers:
+        - name: work
+          image: busybox:1.36
+          command: ["sh", "-c", "echo 'working...'; sleep 5; echo 'done'"]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}

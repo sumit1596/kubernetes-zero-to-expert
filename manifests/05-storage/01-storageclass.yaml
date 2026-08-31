@@ -1,0 +1,33 @@
+# Two StorageClasses: the default for scratch, and a Retain one for data
+# you actually care about.
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: gp3
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+  iops: "3000"
+  throughput: "125"
+  encrypted: "true"            # always
+reclaimPolicy: Delete          # DANGER: deleting the PVC destroys the disk
+allowVolumeExpansion: true
+# THE MOST IMPORTANT FIELD in a multi-AZ cluster. With Immediate, the volume
+# is created in an arbitrary zone and the pod may be scheduled elsewhere -
+# a permanent "volume node affinity conflict".
+volumeBindingMode: WaitForFirstConsumer
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: gp3-retain
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+  encrypted: "true"
+reclaimPolicy: Retain          # the PV survives PVC deletion; data is safe
+allowVolumeExpansion: true
+volumeBindingMode: WaitForFirstConsumer

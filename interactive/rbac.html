@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RBAC Explorer · Kubernetes: Zero to Expert</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>&#9096;</text></svg>">
+<link rel="stylesheet" href="../assets/css/style.css?v=a8746339">
+<style>
+  .matrix { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .matrix th, .matrix td { padding: 6px 9px; border-bottom: 1px solid var(--border); text-align: center; }
+  .matrix th:first-child, .matrix td:first-child { text-align: left; font-family: var(--mono); font-size: 12px; }
+  .matrix thead th { background: var(--bg-sunken); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+  .yes { color: var(--green); font-weight: 800; }
+  .no  { color: var(--red);   opacity: .45; }
+
+  .picker { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin-bottom: 16px; }
+  .picker label { display: block; font-size: 11px; font-weight: 700; letter-spacing: .05em;
+                  text-transform: uppercase; color: var(--text-faint); margin-bottom: 4px; }
+  .picker select { width: 100%; }
+
+  .verdictbox {
+    border-radius: 10px; padding: 14px 16px; font-size: 15px; margin: 14px 0;
+    border: 1.5px solid var(--border); background: var(--bg-sunken);
+  }
+  .verdictbox.allow { border-color: var(--green); background: var(--green-soft); }
+  .verdictbox.deny  { border-color: var(--red);   background: var(--red-soft); }
+  .verdictbox b { font-family: var(--mono); }
+</style>
+</head>
+<body>
+
+<div class="layout" style="grid-template-columns:1fr">
+<article class="prose fade" style="max-width:960px">
+
+  <div class="crumbs">
+    <a href="../index.html">Home</a> <span>/</span>
+    <a href="index.html">Playground</a> <span>/</span>
+    <span>RBAC Explorer</span>
+  </div>
+
+  <h1>Can this identity do that?</h1>
+
+  <p class="muted">
+    RBAC answers one question: may <em>this subject</em> perform <em>this verb</em> on <em>this resource</em>
+    in <em>this namespace</em>? Everything else is detail.
+    This is <a href="../lesson.html?id=28-rbac">Lesson 28</a>.
+  </p>
+
+  <div class="demo">
+    <div class="demo-head">kubectl auth can-i</div>
+    <div class="demo-body">
+      <div class="picker">
+        <div>
+          <label for="subject">Subject</label>
+          <select id="subject"></select>
+        </div>
+        <div>
+          <label for="verb">Verb</label>
+          <select id="verb">
+            <option>get</option><option>list</option><option>watch</option>
+            <option>create</option><option>update</option><option>patch</option><option>delete</option>
+          </select>
+        </div>
+        <div>
+          <label for="res">Resource</label>
+          <select id="res">
+            <option>pods</option><option>pods/log</option><option>pods/exec</option>
+            <option>deployments</option><option>services</option><option>configmaps</option>
+            <option>secrets</option><option>nodes</option><option>roles</option>
+            <option>clusterrolebindings</option>
+          </select>
+        </div>
+        <div>
+          <label for="ns">Namespace</label>
+          <select id="ns"><option>prod</option><option>staging</option><option>kube-system</option></select>
+        </div>
+      </div>
+
+      <pre style="margin:0"><code id="cmd"></code></pre>
+      <div class="verdictbox" id="verdict"></div>
+      <div style="font-size:13.5px;color:var(--text-muted)" id="why"></div>
+    </div>
+  </div>
+
+  <div class="demo">
+    <div class="demo-head">What each subject can do in <span id="nslbl">prod</span></div>
+    <div class="demo-body" style="overflow-x:auto">
+      <table class="matrix" id="matrix"></table>
+    </div>
+    <div class="demo-foot">
+      Note that <code>view</code> deliberately excludes Secrets, and that <code>pods/log</code> is a separate
+      resource from <code>pods</code>.
+    </div>
+  </div>
+
+  <h2>The rules behind the answers</h2>
+
+  <ul>
+    <li><strong>RBAC is purely additive.</strong> There are no deny rules — the union of every matching binding
+        applies. "Allow everything except X" needs an admission controller.</li>
+    <li><strong>Subresources are separate.</strong> <code>get pods</code> does not grant
+        <code>kubectl logs</code>; you need <code>pods/log</code> explicitly. Same for
+        <code>pods/exec</code> and <code>deployments/scale</code>.</li>
+    <li><strong>A RoleBinding can reference a ClusterRole.</strong> That is how you define permissions once and
+        grant them per namespace — the standard multi-tenant pattern.</li>
+    <li><strong><code>view</code> cannot read Secrets.</strong> Reading a Secret is reading a credential, so it
+        is deliberately excluded from the read-only role.</li>
+  </ul>
+
+  <div class="alert alert-caution">
+    <div class="alert-title"><span aria-hidden="true">&#128721;</span>CAUTION</div>
+    <p>Try <strong>ci-deployer</strong> + <code>create</code> + <code>pods</code>. Even that narrow-looking
+      permission is dangerous: <strong>anyone who can create a pod in a namespace can read every Secret in it</strong>
+      — they simply mount it. There is no way to prevent that, which is why RBAC on pods must be paired with
+      Pod Security Admission (<a href="../lesson.html?id=31-pod-security">Lesson 31</a>).</p>
+  </div>
+
+  <div class="alert alert-tip">
+    <div class="alert-title"><span aria-hidden="true">&#128161;</span>TIP</div>
+    <p>On a real cluster, check before <em>and</em> after every RBAC change:</p>
+    <pre><code>kubectl auth can-i --list -n prod --as=system:serviceaccount:prod:checkout
+kubectl auth can-i create deployments -n prod --as=alice@example.com</code></pre>
+    <p>Impersonation (<code>--as</code>) is the single best RBAC debugging tool there is.</p>
+  </div>
+
+  <div class="pagenav">
+    <a href="index.html"><span class="dir">&larr; Back</span><span class="ttl">All simulators</span></a>
+    <a class="next" href="../lesson.html?id=28-rbac"><span class="dir">Read the lesson &rarr;</span><span class="ttl">RBAC — Who Can Do What</span></a>
+  </div>
+
+  <a class="backhome" href="../index.html">&#8962; Back to all lessons</a>
+</article>
+</div>
+
+<script src="../assets/js/app.js?v=87a32c5d"></script>
+<script>
+(function () {
+  mountTopbar('interactive');
+
+  var R = ['pods','pods/log','pods/exec','deployments','services','configmaps','secrets','nodes','roles','clusterrolebindings'];
+  var READ = ['get','list','watch'];
+  var ALL  = ['get','list','watch','create','update','patch','delete'];
+
+  // rules[resource] = array of allowed verbs (or '*')
+  var SUBJECTS = [
+    { id: 'alice', name: 'alice@example.com', desc: 'ClusterRoleBinding → view (cluster-wide)',
+      scope: '*',
+      rules: { pods: READ, 'pods/log': READ, deployments: READ, services: READ,
+               configmaps: READ, nodes: READ, roles: READ } },
+
+    { id: 'bob', name: 'bob@example.com', desc: 'RoleBinding → ClusterRole edit, in prod only',
+      scope: 'prod',
+      rules: { pods: ALL, 'pods/log': READ, 'pods/exec': ['create'], deployments: ALL,
+               services: ALL, configmaps: ALL, secrets: ALL } },
+
+    { id: 'sre', name: 'sre-team (group)', desc: 'ClusterRoleBinding → cluster-admin',
+      scope: '*', admin: true, rules: {} },
+
+    { id: 'ci', name: 'sa: prod/ci-deployer', desc: 'Role: patch Deployments, read pods & logs',
+      scope: 'prod',
+      rules: { deployments: ['get','list','patch','update'], pods: READ, 'pods/log': READ } },
+
+    { id: 'app', name: 'sa: prod/checkout', desc: 'Role: get one ConfigMap. Nothing else.',
+      scope: 'prod',
+      rules: { configmaps: ['get','watch'] }, only: { configmaps: 'checkout-config' } },
+
+    { id: 'mon', name: 'sa: monitoring/prometheus', desc: 'ClusterRole: read pods, services, nodes everywhere',
+      scope: '*',
+      rules: { pods: READ, services: READ, nodes: READ } },
+
+    { id: 'none', name: 'sa: prod/default', desc: 'No bindings at all — the default',
+      scope: 'prod', rules: {} }
+  ];
+
+  var sel = document.getElementById('subject');
+  SUBJECTS.forEach(function (s) {
+    var o = document.createElement('option');
+    o.value = s.id; o.textContent = s.name;
+    sel.appendChild(o);
+  });
+  sel.value = 'ci';
+
+  function can(s, verb, res, ns) {
+    if (s.admin) return { ok: true, why: 'cluster-admin grants <code>*</code> on <code>*</code> in every namespace. No further checks are made.' };
+    if (s.scope !== '*' && s.scope !== ns) {
+      return { ok: false, why: 'This subject is bound only in namespace <code>' + s.scope + '</code>. ' +
+               'A RoleBinding grants permissions <strong>only in its own namespace</strong> — nothing in <code>' + ns + '</code>.' };
+    }
+    // cluster-scoped resources need a ClusterRoleBinding
+    if ((res === 'nodes' || res === 'clusterrolebindings') && s.scope !== '*') {
+      return { ok: false, why: '<code>' + res + '</code> is a <strong>cluster-scoped</strong> resource. ' +
+               'Only a ClusterRole bound with a ClusterRoleBinding can grant access to it — a namespaced Role cannot.' };
+    }
+    var verbs = s.rules[res];
+    if (!verbs) {
+      return { ok: false, why: 'No rule in this subject\'s role mentions <code>' + res + '</code>. ' +
+               'RBAC is <strong>additive</strong> — anything not explicitly granted is denied.' };
+    }
+    if (verbs.indexOf(verb) === -1) {
+      return { ok: false, why: 'The role grants <code>' + verbs.join(', ') + '</code> on <code>' + res +
+               '</code>, but not <code>' + verb + '</code>.' };
+    }
+    var extra = '';
+    if (s.only && s.only[res]) {
+      extra = ' Note this rule uses <code>resourceNames: [' + s.only[res] + ']</code>, so it applies to ' +
+              '<strong>only that one object</strong>. (And remember <code>resourceNames</code> does not work with <code>list</code>.)';
+    }
+    if (res === 'pods' && verb === 'create') {
+      extra += ' <strong>Be careful:</strong> pod-create in a namespace is effectively read access to every Secret in it — a pod can just mount them.';
+    }
+    return { ok: true, why: 'The role grants <code>' + verb + '</code> on <code>' + res + '</code> here.' + extra };
+  }
+
+  function update() {
+    var s = SUBJECTS.find(function (x) { return x.id === sel.value; });
+    var verb = document.getElementById('verb').value;
+    var res  = document.getElementById('res').value;
+    var ns   = document.getElementById('ns').value;
+
+    var asFlag = s.name.indexOf('sa: ') === 0
+      ? '--as=system:serviceaccount:' + s.name.slice(4).replace('/', ':')
+      : (s.name.indexOf('(group)') !== -1
+          ? '--as=someone --as-group=' + s.name.split(' ')[0]
+          : '--as=' + s.name);
+
+    document.getElementById('cmd').textContent =
+      '$ kubectl auth can-i ' + verb + ' ' + res + ' -n ' + ns + ' ' + asFlag;
+
+    var r = can(s, verb, res, ns);
+    var v = document.getElementById('verdict');
+    v.className = 'verdictbox ' + (r.ok ? 'allow' : 'deny');
+    v.innerHTML = r.ok
+      ? '<b style="color:var(--green)">yes</b>'
+      : '<b style="color:var(--red)">no</b>' +
+        ' <span style="font-size:13px;font-family:var(--font);color:var(--text-muted)">— the API would return <code>403 Forbidden</code></span>';
+
+    document.getElementById('why').innerHTML =
+      '<strong>' + escHtml(s.name) + '</strong> — ' + s.desc + '<br>' + r.why;
+
+    // matrix
+    document.getElementById('nslbl').textContent = ns;
+    var m = document.getElementById('matrix');
+    var head = '<thead><tr><th>resource</th>' +
+      SUBJECTS.map(function (x) { return '<th>' + escHtml(x.name.replace('sa: ', '').replace('@example.com','').replace(' (group)','')) + '</th>'; }).join('') +
+      '</tr></thead>';
+    var body = '<tbody>' + R.map(function (res2) {
+      return '<tr><td>' + res2 + '</td>' + SUBJECTS.map(function (x) {
+        var ok = can(x, verb, res2, ns).ok;
+        return '<td class="' + (ok ? 'yes' : 'no') + '">' + (ok ? '&#10003;' : '&#10007;') + '</td>';
+      }).join('') + '</tr>';
+    }).join('') + '</tbody>';
+    m.innerHTML = head + body;
+  }
+
+  ['subject','verb','res','ns'].forEach(function (id) {
+    document.getElementById(id).addEventListener('change', update);
+  });
+
+  update();
+  mountFooter();
+})();
+</script>
+</body>
+</html>

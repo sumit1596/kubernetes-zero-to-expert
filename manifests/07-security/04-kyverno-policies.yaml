@@ -1,0 +1,77 @@
+# Admission policy: RBAC decides WHO, admission decides WHAT IS ACCEPTABLE.
+# Requires Kyverno:  helm install kyverno kyverno/kyverno -n kyverno --create-namespace
+---
+# MUTATE first: add safe defaults automatically, so the secure path is the
+# default path. Pure validation makes every team rewrite manifests before they
+# can deploy, which generates resistance and exception requests.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: add-security-defaults
+spec:
+  rules:
+    - name: default-securitycontext
+      match:
+        any: [{resources: {kinds: [Pod]}}]
+      exclude:
+        any: [{resources: {namespaces: [kube-system, kyverno]}}]
+      mutate:
+        patchStrategicMerge:
+          spec:
+            securityContext:
+              +(runAsNonRoot): true        # +() = add only if absent
+              +(seccompProfile):
+                type: RuntimeDefault
+            containers:
+              - (name): "*"
+                securityContext:
+                  +(allowPrivilegeEscalation): false
+                  +(capabilities):
+                    drop: ["ALL"]
+---
+# THEN validate what remains.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: baseline-requirements
+spec:
+  validationFailureAction: Audit   # start here; switch to Enforce later
+  background: true
+  rules:
+    - name: no-latest-tag
+      match:
+        any: [{resources: {kinds: [Pod]}}]
+      exclude:
+        any: [{resources: {namespaces: [kube-system, kyverno]}}]
+      validate:
+        message: "Images must use an explicit, immutable tag (not :latest)."
+        pattern:
+          spec:
+            containers:
+              - image: "!*:latest"
+
+    - name: require-resources
+      match:
+        any: [{resources: {kinds: [Pod]}}]
+      exclude:
+        any: [{resources: {namespaces: [kube-system, kyverno]}}]
+      validate:
+        message: "CPU and memory requests, and a memory limit, are required."
+        pattern:
+          spec:
+            containers:
+              - resources:
+                  requests: {cpu: "?*", memory: "?*"}
+                  limits:   {memory: "?*"}
+
+    - name: require-readiness-probe
+      match:
+        any: [{resources: {kinds: [Deployment, StatefulSet]}}]
+      validate:
+        message: "A readiness probe is required - it is your rollout safety brake."
+        pattern:
+          spec:
+            template:
+              spec:
+                containers:
+                  - readinessProbe: {"?*": "?*"}

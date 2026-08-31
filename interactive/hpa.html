@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HPA Simulator · Kubernetes: Zero to Expert</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>&#9096;</text></svg>">
+<link rel="stylesheet" href="../assets/css/style.css?v=a8746339">
+<style>
+  .formula {
+    font-family: var(--mono); font-size: 15px; text-align: center;
+    background: var(--bg-sunken); border-radius: 10px; padding: 16px; margin: 0 0 16px;
+    line-height: 2;
+  }
+  .formula .v { color: var(--accent); font-weight: 800; }
+  .formula .r { color: var(--green); font-weight: 800; }
+
+  .chart { width: 100%; height: 220px; display: block; }
+  .axis   { stroke: var(--border); stroke-width: 1; }
+  .gridln { stroke: var(--border); stroke-width: .6; stroke-dasharray: 3 3; }
+  .axlbl  { font: 500 9.5px var(--mono); fill: var(--text-faint); }
+  .lineLoad { fill: none; stroke: var(--cyan);   stroke-width: 2; }
+  .lineReps { fill: none; stroke: var(--accent); stroke-width: 2.4; }
+  .lineTgt  { stroke: var(--amber); stroke-width: 1.4; stroke-dasharray: 5 4; }
+  .band     { fill: var(--amber); opacity: .1; }
+
+  .meterrow { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); margin: 14px 0; }
+  .meter { background: var(--bg-sunken); border-radius: 9px; padding: 10px 12px; }
+  .meter b { display: block; font-size: 21px; font-weight: 800; font-family: var(--mono); letter-spacing: -.02em; }
+  .meter span { font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: var(--text-faint); font-weight: 700; }
+  .meter.up b { color: var(--green); }
+  .meter.dn b { color: var(--cyan); }
+  .meter.hold b { color: var(--text-muted); }
+</style>
+</head>
+<body>
+
+<div class="layout" style="grid-template-columns:1fr">
+<article class="prose fade" style="max-width:1000px">
+
+  <div class="crumbs">
+    <a href="../index.html">Home</a> <span>/</span>
+    <a href="index.html">Playground</a> <span>/</span>
+    <span>HPA Simulator</span>
+  </div>
+
+  <h1>The HPA formula, live</h1>
+
+  <p class="muted">
+    An HPA does one calculation, repeatedly. Drive the load yourself and watch the replica count follow —
+    including the tolerance band and the stabilization windows.
+    This is <a href="../lesson.html?id=26-hpa">Lesson 26</a>.
+  </p>
+
+  <div class="demo">
+    <div class="demo-head">The calculation</div>
+    <div class="demo-body">
+      <div class="formula" id="formula"></div>
+    </div>
+  </div>
+
+  <div class="demo">
+    <div class="demo-head">Simulation</div>
+    <div class="demo-body">
+
+      <div class="controls">
+        <button class="ctl" id="run" type="button">▶ Run</button>
+        <button class="ctl sec" id="stopb" type="button">Pause</button>
+        <button class="ctl sec" id="resetb" type="button">Reset</button>
+        <select id="pattern" style="font:inherit;font-size:13px;padding:6px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-elev);color:var(--text)">
+          <option value="spike">Traffic spike, then drop</option>
+          <option value="ramp">Gradual ramp up</option>
+          <option value="wave">Repeating waves</option>
+          <option value="flash">Flash sale (10x, instantly)</option>
+          <option value="manual">Manual — I'll drive the load</option>
+        </select>
+      </div>
+
+      <div class="controls">
+        <span class="field">target CPU%
+          <input type="range" id="target" min="30" max="90" value="70" step="5">
+          <span class="val" id="targetv">70</span>
+        </span>
+        <span class="field">min <input type="number" id="minr" min="1" max="20" value="3" style="width:60px"></span>
+        <span class="field">max <input type="number" id="maxr" min="2" max="60" value="20" style="width:60px"></span>
+        <span class="field">scaleDown window
+          <select id="downwin">
+            <option value="0">0s (flappy)</option>
+            <option value="300" selected>300s</option>
+            <option value="600">600s</option>
+          </select>
+        </span>
+      </div>
+
+      <div class="controls" id="manualrow" style="display:none">
+        <span class="field">Load
+          <input type="range" id="load" min="0" max="4000" value="600" step="50">
+          <span class="val" id="loadv">600</span> units
+        </span>
+      </div>
+
+      <div class="meterrow">
+        <div class="meter"><b id="m-load">–</b><span>load units</span></div>
+        <div class="meter"><b id="m-util">–</b><span>avg CPU %</span></div>
+        <div class="meter" id="m-rep-box"><b id="m-rep">–</b><span>replicas</span></div>
+        <div class="meter"><b id="m-desired">–</b><span>desired</span></div>
+        <div class="meter"><b id="m-time">–</b><span>elapsed</span></div>
+      </div>
+
+      <svg class="chart" id="chart" viewBox="0 0 640 220" preserveAspectRatio="none"></svg>
+      <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:11.5px;color:var(--text-faint);margin-top:6px">
+        <span><i style="display:inline-block;width:14px;height:2px;background:var(--cyan);vertical-align:3px"></i> CPU utilisation</span>
+        <span><i style="display:inline-block;width:14px;height:2px;background:var(--accent);vertical-align:3px"></i> replicas (scaled)</span>
+        <span><i style="display:inline-block;width:14px;height:2px;background:var(--amber);vertical-align:3px"></i> target ± 10% tolerance</span>
+      </div>
+
+      <div class="console" id="log" style="margin-top:14px;max-height:150px"></div>
+    </div>
+    <div class="demo-foot" id="foot">
+      Press <strong>Run</strong>. Watch how fast it scales <em>up</em> versus how slowly it scales <em>down</em>.
+    </div>
+  </div>
+
+  <h2>What to notice</h2>
+
+  <ul>
+    <li><strong>The tolerance band.</strong> Nothing happens while utilisation is within ±10% of target.
+        Without it the replica count would jitter constantly.</li>
+    <li><strong>Fast up, slow down.</strong> Scale-up reacts immediately; scale-down waits out the
+        stabilization window. Under-provisioning costs errors now; over-provisioning costs a little money
+        for a few minutes.</li>
+    <li><strong>Set the scaleDown window to 0</strong> and run the "waves" pattern. You will see the
+        flapping that <code>behavior</code> was introduced to fix.</li>
+    <li><strong>Utilisation is relative to requests</strong>, never to the node. Change your CPU request and
+        every HPA threshold silently changes meaning.</li>
+  </ul>
+
+  <div class="alert alert-important">
+    <div class="alert-title"><span aria-hidden="true">&#10024;</span>IMPORTANT</div>
+    <p>The HPA creates <em>pod objects</em>. It cannot create machines. If your cluster has no room, the new
+      pods sit <code>Pending</code> and your effective maximum is your node capacity, not
+      <code>maxReplicas</code>. You need a cluster autoscaler or Karpenter alongside
+      (<a href="../lesson.html?id=27-autoscaling-more">Lesson 27</a>).</p>
+  </div>
+
+  <div class="pagenav">
+    <a href="index.html"><span class="dir">&larr; Back</span><span class="ttl">All simulators</span></a>
+    <a class="next" href="../lesson.html?id=26-hpa"><span class="dir">Read the lesson &rarr;</span><span class="ttl">Horizontal Pod Autoscaling</span></a>
+  </div>
+
+  <a class="backhome" href="../index.html">&#8962; Back to all lessons</a>
+</article>
+</div>
+
+<script src="../assets/js/app.js?v=87a32c5d"></script>
+<script>
+(function () {
+  mountTopbar('interactive');
+
+  var CAP = 200;               // load units one pod can serve at 100% CPU
+  var HISTORY = 120;           // points on the chart
+  var STEP_SECONDS = 15;       // each tick is one HPA sync period
+
+  var t = 0, replicas = 3, running = false, timer = null;
+  var hist = [], lastScaleDown = -9999, desired = 3;
+
+  function cfgv() {
+    return {
+      target: +document.getElementById('target').value,
+      min: Math.max(1, +document.getElementById('minr').value || 1),
+      max: Math.max(2, +document.getElementById('maxr').value || 20),
+      downwin: +document.getElementById('downwin').value
+    };
+  }
+
+  function loadAt(tick) {
+    var p = document.getElementById('pattern').value;
+    var s = tick * STEP_SECONDS;
+    switch (p) {
+      case 'spike':
+        if (s < 120) return 400;
+        if (s < 420) return 2400;
+        return 350;
+      case 'ramp':
+        return Math.min(3200, 300 + s * 4);
+      case 'wave':
+        return 1000 + Math.sin(s / 90) * 900;
+      case 'flash':
+        if (s < 90) return 300;
+        if (s < 500) return 3600;
+        return 400;
+      default:
+        return +document.getElementById('load').value;
+    }
+  }
+
+  function log(msg, cls) {
+    var el = document.getElementById('log');
+    var d = document.createElement('div');
+    d.innerHTML = '<span class="t">' + fmt(t * STEP_SECONDS) + '</span>  ' +
+                  (cls ? '<span class="' + cls + '">' + escHtml(msg) + '</span>' : escHtml(msg));
+    el.appendChild(d);
+    el.scrollTop = el.scrollHeight;
+  }
+  function fmt(s) {
+    var m = Math.floor(s / 60), r = s % 60;
+    return String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0');
+  }
+
+  function step() {
+    var c = cfgv();
+    var load = loadAt(t);
+    var util = Math.min(400, Math.round((load / (replicas * CAP)) * 100));
+
+    // ---- the HPA formula ----
+    var ratio = util / c.target;
+    var raw = Math.ceil(replicas * ratio);
+    desired = Math.max(c.min, Math.min(c.max, raw));
+
+    var inTolerance = Math.abs(ratio - 1) <= 0.10;
+    var action = 'hold';
+
+    if (!inTolerance && desired !== replicas) {
+      if (desired > replicas) {
+        var add = Math.min(desired, replicas * 2);        // scaleUp policy: max 100% per period
+        log('scale up ' + replicas + ' → ' + add +
+            '  (util ' + util + '% / target ' + c.target + '% = ratio ' + ratio.toFixed(2) + ')', 'ok');
+        replicas = add;
+        action = 'up';
+      } else {
+        var sinceDown = (t - lastScaleDown) * STEP_SECONDS;
+        if (sinceDown >= c.downwin) {
+          var rm = Math.max(desired, Math.ceil(replicas * 0.5));   // scaleDown policy: max 50% per period
+          log('scale down ' + replicas + ' → ' + rm +
+              '  (util ' + util + '%, stabilization window satisfied)', 'in');
+          replicas = rm;
+          lastScaleDown = t;
+          action = 'down';
+        } else if (t % 8 === 0) {
+          log('would scale down to ' + desired + ', but only ' + sinceDown +
+              's of the ' + c.downwin + 's stabilization window has passed', 'wn');
+        }
+      }
+    } else if (inTolerance && t % 12 === 0) {
+      log('within the 10% tolerance band — no action', '');
+    }
+
+    hist.push({ util: util, reps: replicas, target: c.target });
+    if (hist.length > HISTORY) hist.shift();
+
+    // ---- meters ----
+    document.getElementById('m-load').textContent = Math.round(load);
+    document.getElementById('m-util').textContent = util + '%';
+    document.getElementById('m-rep').textContent = replicas;
+    document.getElementById('m-desired').textContent = desired;
+    document.getElementById('m-time').textContent = fmt(t * STEP_SECONDS);
+
+    var box = document.getElementById('m-rep-box');
+    box.className = 'meter ' + (action === 'up' ? 'up' : action === 'down' ? 'dn' : 'hold');
+
+    formula(replicas, util, c.target, raw, desired, inTolerance);
+    draw();
+    t++;
+  }
+
+  function formula(cur, util, target, raw, des, tol) {
+    document.getElementById('formula').innerHTML =
+      'desired = ceil( <span class="v">' + cur + '</span> replicas &times; ' +
+      '( <span class="v">' + util + '%</span> current &divide; <span class="v">' + target + '%</span> target ) )' +
+      ' = ceil(' + (cur * (util / target)).toFixed(2) + ') = <span class="r">' + raw + '</span>' +
+      '<br><span style="font-size:12.5px;color:var(--text-muted)">' +
+      (tol
+        ? 'within the &plusmn;10% tolerance band &rarr; <strong>no action</strong>'
+        : 'clamped to [min, max] &rarr; <span class="r">' + des + '</span>') +
+      '</span>';
+  }
+
+  function draw() {
+    var svg = document.getElementById('chart');
+    var W = 640, H = 220, pad = 26;
+    var c = cfgv();
+    var maxUtil = 200;
+    var maxRep = Math.max(c.max, 10);
+
+    var x = function (i) { return pad + (i / (HISTORY - 1)) * (W - pad - 8); };
+    var yU = function (v) { return H - pad - (Math.min(v, maxUtil) / maxUtil) * (H - pad * 2); };
+    var yR = function (v) { return H - pad - (v / maxRep) * (H - pad * 2); };
+
+    var parts = [];
+
+    // grid
+    [0, 50, 100, 150, 200].forEach(function (v) {
+      parts.push('<line class="gridln" x1="' + pad + '" y1="' + yU(v) + '" x2="' + (W - 8) + '" y2="' + yU(v) + '"/>');
+      parts.push('<text class="axlbl" x="2" y="' + (yU(v) + 3) + '">' + v + '%</text>');
+    });
+
+    // tolerance band
+    var hi = yU(c.target * 1.1), lo = yU(c.target * 0.9);
+    parts.push('<rect class="band" x="' + pad + '" y="' + hi + '" width="' + (W - pad - 8) + '" height="' + (lo - hi) + '"/>');
+    parts.push('<line class="lineTgt" x1="' + pad + '" y1="' + yU(c.target) + '" x2="' + (W - 8) + '" y2="' + yU(c.target) + '"/>');
+
+    // axes
+    parts.push('<line class="axis" x1="' + pad + '" y1="' + (H - pad) + '" x2="' + (W - 8) + '" y2="' + (H - pad) + '"/>');
+    parts.push('<line class="axis" x1="' + pad + '" y1="' + pad + '" x2="' + pad + '" y2="' + (H - pad) + '"/>');
+
+    if (hist.length > 1) {
+      var du = '', dr = '';
+      hist.forEach(function (h, i) {
+        du += (i ? ' L' : 'M') + x(i) + ' ' + yU(h.util);
+        dr += (i ? ' L' : 'M') + x(i) + ' ' + yR(h.reps);
+      });
+      parts.push('<path class="lineLoad" d="' + du + '"/>');
+      parts.push('<path class="lineReps" d="' + dr + '"/>');
+    }
+
+    svg.innerHTML = parts.join('');
+  }
+
+  function reset() {
+    stop();
+    t = 0; replicas = cfgv().min; hist = []; lastScaleDown = -9999;
+    document.getElementById('log').innerHTML = '';
+    log('HPA created — target ' + cfgv().target + '% CPU, min ' + cfgv().min + ', max ' + cfgv().max, 'in');
+    step();
+    document.getElementById('foot').innerHTML =
+      'Press <strong>Run</strong>. Watch how fast it scales <em>up</em> versus how slowly it scales <em>down</em>.';
+  }
+
+  function run() { if (running) return; running = true; loop(); }
+  function loop() { if (!running) return; step(); timer = setTimeout(loop, 380); }
+  function stop() { running = false; clearTimeout(timer); }
+
+  document.getElementById('run').addEventListener('click', run);
+  document.getElementById('stopb').addEventListener('click', stop);
+  document.getElementById('resetb').addEventListener('click', reset);
+  document.getElementById('pattern').addEventListener('change', function () {
+    document.getElementById('manualrow').style.display = this.value === 'manual' ? '' : 'none';
+    reset();
+  });
+  document.getElementById('target').addEventListener('input', function () {
+    document.getElementById('targetv').textContent = this.value;
+  });
+  document.getElementById('load').addEventListener('input', function () {
+    document.getElementById('loadv').textContent = this.value;
+  });
+  ['minr','maxr','downwin'].forEach(function (id) {
+    document.getElementById(id).addEventListener('change', reset);
+  });
+
+  reset();
+  mountFooter();
+})();
+</script>
+</body>
+</html>

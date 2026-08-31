@@ -1,0 +1,28 @@
+# VPA in RECOMMEND-ONLY mode - the highest-value, lowest-risk way to use it.
+# Point it at every workload, wait a week, then review:
+#
+#   kubectl describe vpa web | grep -A12 Recommendation
+#
+# Typically identifies 30-50% of compute spend as recoverable.
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: web
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: web
+  updatePolicy:
+    updateMode: "Off"          # Off | Initial | Recreate | Auto
+    # Recreate/Auto EVICTS pods to resize them. Set PodDisruptionBudgets
+    # first, or do not enable it.
+  resourcePolicy:
+    containerPolicies:
+      - containerName: "*"
+        minAllowed: {cpu: 25m,  memory: 64Mi}
+        maxAllowed: {cpu: "2",  memory: 4Gi}
+        controlledResources: ["cpu", "memory"]
+        controlledValues: RequestsOnly
+        # NOTE: never run HPA and VPA on the SAME resource - they oscillate.
+        # Safe: HPA on cpu + VPA controlling memory only.

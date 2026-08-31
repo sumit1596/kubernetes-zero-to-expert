@@ -1,0 +1,29 @@
+# Database migrations done properly: a VERSIONED Job, run BEFORE the
+# Deployment update, so the name never collides with a completed run.
+#
+#   kubectl apply -f 08-migration-job.yaml
+#   kubectl wait --for=condition=complete job/migrate-2-3-1 --timeout=600s \
+#     || { kubectl logs job/migrate-2-3-1; exit 1; }
+#   kubectl apply -f ../08-production/01-full-production.yaml
+#
+# Do NOT put migrations in an init container: every replica would run them
+# simultaneously. And write them backward-compatible (expand/contract), because
+# old and new pods run at the same time during a rolling update.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate-2-3-1          # version in the name = a new Job per release
+spec:
+  backoffLimit: 1              # migrations should not be blindly retried
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never     # keeps the failed pod for post-mortem
+      containers:
+        - name: migrate
+          image: busybox:1.36  # in reality: the SAME image as your app
+          command: ["sh", "-c", "echo 'applying migration 2.3.1'; sleep 3; echo 'ok'"]
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits:   {memory: 256Mi}

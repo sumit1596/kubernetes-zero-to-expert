@@ -1,0 +1,30 @@
+# A scheduled Job.
+#   kubectl apply -f 07-cronjob.yaml
+#   kubectl create job manual-run --from=cronjob/nightly-report   # test it NOW
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nightly-report
+spec:
+  schedule: "0 2 * * *"          # 02:00 daily
+  timeZone: "Etc/UTC"            # 1.27+; otherwise the controller's TZ
+  # THE IMPORTANT ONE. The default is Allow, which lets a slow run overlap
+  # the next scheduled one - duplicate emails, double-counted rows.
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300   # skip a run more than 5 min late; also
+                                 # prevents the ">100 missed runs" deadlock
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  suspend: false                 # set true to pause the schedule
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      ttlSecondsAfterFinished: 3600
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: report
+              image: busybox:1.36
+              command: ["sh", "-c", "date; echo 'generating report'; sleep 5"]

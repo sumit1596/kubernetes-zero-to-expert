@@ -1,0 +1,60 @@
+# ============================================================================
+# THE PRODUCTION PRE-FLIGHT CHECKLIST
+#
+# Not a manifest - a reviewable list. Copy it into your pull request template.
+# ============================================================================
+#
+# RELIABILITY
+#   [ ] replicas >= 3, or an HPA with minReplicas >= 3
+#   [ ] PodDisruptionBudget using a PERCENTAGE (never == replica count)
+#   [ ] unhealthyPodEvictionPolicy: AlwaysAllow
+#   [ ] topologySpreadConstraints across zones (DoNotSchedule)
+#   [ ] maxUnavailable: 0%
+#   [ ] minReadySeconds set
+#   [ ] progressDeadlineSeconds set AND alerted on
+#
+# HEALTH
+#   [ ] Readiness probe checking real dependencies
+#   [ ] Liveness probe checking ONLY the process (never the database)
+#   [ ] SEPARATE /healthz and /ready endpoints, so a change to one cannot
+#       accidentally cause a cluster-wide restart storm
+#   [ ] Startup probe if boot takes more than ~15 seconds
+#   [ ] /ready returns 503 during shutdown
+#
+# SHUTDOWN
+#   [ ] terminationGracePeriodSeconds >= preStop + longest request
+#   [ ] preStop hook (sleep 15)
+#   [ ] Application handles SIGTERM: drain, then exit
+#   [ ] Dockerfile uses EXEC-form CMD ["a","b"], not shell form
+#
+# RESOURCES
+#   [ ] CPU and memory requests set from MEASURED p95, not guessed
+#   [ ] Memory limit set (peak x 1.3)
+#   [ ] CPU limit omitted, or deliberately justified
+#   [ ] Runtime flags aligned: GOMEMLIMIT / GOMAXPROCS / MaxRAMPercentage /
+#       --max-old-space-size
+#
+# SECURITY
+#   [ ] runAsNonRoot: true with a non-root UID
+#   [ ] allowPrivilegeEscalation: false
+#   [ ] capabilities.drop: ["ALL"]
+#   [ ] readOnlyRootFilesystem: true + emptyDir for writable paths
+#   [ ] seccompProfile: RuntimeDefault
+#   [ ] automountServiceAccountToken: false unless the app calls the API
+#   [ ] A DEDICATED ServiceAccount (not "default")
+#   [ ] NetworkPolicy restricting ingress AND egress (including DNS)
+#   [ ] Image scanned in CI; immutable tag; no :latest
+#
+# OPERATIONS
+#   [ ] Metrics exposed and a ServiceMonitor/annotation to scrape them
+#   [ ] Structured JSON logs to STDOUT, including trace_id
+#   [ ] Alerts on error rate and latency, each with a runbook link
+#   [ ] kubernetes.io/change-cause recorded on deploys
+#   [ ] Labels: team, cost-center, app.kubernetes.io/*
+#   [ ] Rollback TESTED, not assumed
+#
+# DATA (if applicable)
+#   [ ] Migrations are backward-compatible (expand/contract)
+#   [ ] Migration runs as a versioned Job BEFORE the Deployment update
+#   [ ] StorageClass uses reclaimPolicy: Retain for data you care about
+#   [ ] Backups exist AND a restore has actually been performed

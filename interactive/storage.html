@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Storage Simulator · Kubernetes: Zero to Expert</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>&#9096;</text></svg>">
+<link rel="stylesheet" href="../assets/css/style.css?v=a8746339">
+<style>
+  .flow { display: grid; gap: 10px; grid-template-columns: 1fr; }
+  @media (min-width: 760px) { .flow { grid-template-columns: 1fr 1fr 1fr; } }
+  .card2 {
+    border: 1.5px solid var(--border); border-radius: 11px; padding: 13px 14px; background: var(--bg-elev);
+    transition: all .25s;
+  }
+  .card2.on   { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .card2.bound{ border-color: var(--green); }
+  .card2.err  { border-color: var(--red); background: var(--red-soft); }
+  .card2 h4 { margin: 0 0 3px; font-size: 12px; letter-spacing: .07em; text-transform: uppercase; color: var(--text-faint); }
+  .card2 .big { font-family: var(--mono); font-size: 14px; font-weight: 800; margin-bottom: 6px; }
+  .card2 dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; font-family: var(--mono); font-size: 11.5px; }
+  .card2 dt { color: var(--text-faint); }
+  .card2 dd { margin: 0; }
+  .card2 .st { font-weight: 800; }
+  .card2 .st.g { color: var(--green); } .card2 .st.a { color: var(--amber); } .card2 .st.r { color: var(--red); }
+
+  .lifebar { display: flex; gap: 4px; margin: 16px 0 6px; }
+  .lifebar span {
+    flex: 1; text-align: center; padding: 7px 4px; border-radius: 7px; font-size: 11.5px; font-weight: 700;
+    background: var(--bg-sunken); color: var(--text-faint); border: 1.5px solid transparent;
+  }
+  .lifebar span.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+  .lifebar span.was { color: var(--text-muted); }
+</style>
+</head>
+<body>
+
+<div class="layout" style="grid-template-columns:1fr">
+<article class="prose fade" style="max-width:960px">
+
+  <div class="crumbs">
+    <a href="../index.html">Home</a> <span>/</span>
+    <a href="index.html">Playground</a> <span>/</span>
+    <span>Storage Simulator</span>
+  </div>
+
+  <h1>PVC, PV, StorageClass — and the four ways it goes wrong</h1>
+
+  <p class="muted">
+    Storage is a claim-check pattern: you hand over a ticket describing what you need, and get back a disk.
+    Try the scenarios and watch where the binding breaks.
+    This is <a href="../lesson.html?id=18-pv-pvc">Lesson 18</a>.
+  </p>
+
+  <div class="demo">
+    <div class="demo-head">Scenario</div>
+    <div class="demo-body">
+      <div class="controls">
+        <select id="scenario" style="font:inherit;font-size:13px;padding:6px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-elev);color:var(--text)">
+          <option value="ok">Healthy — dynamic provisioning with WaitForFirstConsumer</option>
+          <option value="nosc">PVC Pending — no matching StorageClass</option>
+          <option value="rwx">PVC Pending — ReadWriteMany on block storage</option>
+          <option value="az">Pod Pending — volume node affinity conflict</option>
+          <option value="multi">Multi-Attach — a Deployment with 3 replicas and one PVC</option>
+          <option value="deleted">reclaimPolicy: Delete — the data is gone</option>
+        </select>
+        <button class="ctl" id="stepb" type="button">Step →</button>
+        <button class="ctl sec" id="resetb" type="button">Reset</button>
+      </div>
+
+      <div class="lifebar" id="life">
+        <span data-s="0">PVC created</span>
+        <span data-s="1">Pod scheduled</span>
+        <span data-s="2">PV provisioned</span>
+        <span data-s="3">Bound</span>
+        <span data-s="4">Attached &amp; mounted</span>
+      </div>
+
+      <div class="flow" style="margin-top:14px">
+        <div class="card2" id="c-pvc">
+          <h4>PersistentVolumeClaim <span style="text-transform:none;letter-spacing:0">(namespaced)</span></h4>
+          <div class="big">postgres-data</div>
+          <dl id="d-pvc"></dl>
+        </div>
+        <div class="card2" id="c-sc">
+          <h4>StorageClass <span style="text-transform:none;letter-spacing:0">(cluster)</span></h4>
+          <div class="big" id="sc-name">gp3</div>
+          <dl id="d-sc"></dl>
+        </div>
+        <div class="card2" id="c-pv">
+          <h4>PersistentVolume <span style="text-transform:none;letter-spacing:0">(cluster)</span></h4>
+          <div class="big" id="pv-name">—</div>
+          <dl id="d-pv"></dl>
+        </div>
+      </div>
+
+      <div class="console" id="log" style="margin-top:16px"></div>
+    </div>
+    <div class="demo-foot" id="foot">Pick a scenario and press <strong>Step</strong>.</div>
+  </div>
+
+  <h2>The rules that cause most problems</h2>
+
+  <div class="tablewrap"><table>
+    <thead><tr><th>Rule</th><th>Why it matters</th></tr></thead>
+    <tbody>
+      <tr><td><code>WaitForFirstConsumer</code></td>
+          <td>Provision the disk <strong>after</strong> the pod is scheduled, so it lands in the right availability zone. With <code>Immediate</code> you get <code>volume node affinity conflict</code>.</td></tr>
+      <tr><td><code>ReadWriteOnce</code> = one <strong>node</strong></td>
+          <td>Not one pod. Two pods on the same node can both write. For a real single-writer guarantee use <code>ReadWriteOncePod</code>.</td></tr>
+      <tr><td>Block storage cannot do RWX</td>
+          <td>EBS, GCE PD and Azure Disk are single-attach. <code>ReadWriteMany</code> needs file storage — EFS, Filestore, NFS.</td></tr>
+      <tr><td><code>reclaimPolicy: Delete</code></td>
+          <td>The default on most clouds. Deleting the PVC destroys the cloud disk, immediately and irreversibly.</td></tr>
+      <tr><td>Volumes only grow</td>
+          <td>Expansion is online; shrinking requires creating a new volume and copying. Start small.</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="alert alert-important">
+    <div class="alert-title"><span aria-hidden="true">&#10024;</span>IMPORTANT</div>
+    <p><code>Multi-Attach error for volume</code> is the unmistakable signature of a <strong>Deployment with a
+      PVC and more than one replica</strong>. All replicas share one claim; the first attaches the RWO volume,
+      the rest are stuck forever. The fix is a <strong>StatefulSet with <code>volumeClaimTemplates</code></strong>,
+      so each replica gets its own volume.</p>
+  </div>
+
+  <div class="alert alert-tip">
+    <div class="alert-title"><span aria-hidden="true">&#128161;</span>TIP</div>
+    <p>A <code>Released</code> PV will not bind to a new PVC, even an identical one — it still holds a
+      <code>claimRef</code> for the deleted claim. Clear it and the data is recoverable:</p>
+    <pre><code>kubectl patch pv pvc-8f3c2a1b -p '{"spec":{"claimRef":null}}'</code></pre>
+    <p>Knowing that one command turns "we lost the data" into a five-minute recovery.</p>
+  </div>
+
+  <div class="pagenav">
+    <a href="index.html"><span class="dir">&larr; Back</span><span class="ttl">All simulators</span></a>
+    <a class="next" href="../lesson.html?id=18-pv-pvc"><span class="dir">Read the lesson &rarr;</span><span class="ttl">PersistentVolumes, PVCs &amp; StorageClasses</span></a>
+  </div>
+
+  <a class="backhome" href="../index.html">&#8962; Back to all lessons</a>
+</article>
+</div>
+
+<script src="../assets/js/app.js?v=87a32c5d"></script>
+<script>
+(function () {
+  mountTopbar('interactive');
+
+  var SC = {
+    ok: {
+      sc: {name:'gp3', binding:'WaitForFirstConsumer', reclaim:'Delete', expand:'true'},
+      pvc: {access:'ReadWriteOnce', size:'20Gi', class:'gp3'},
+      steps: [
+        {s:0, pvc:'Pending', pv:null, log:'pvc/postgres-data created — Pending', cls:'',
+         foot:'Normal. With WaitForFirstConsumer, nothing is provisioned until a pod needs it.'},
+        {s:1, pvc:'Pending', pv:null, log:'pod/postgres-0 scheduled to node-2 (ap-south-1b)', cls:'in',
+         foot:'The scheduler placed the pod FIRST. Now the provisioner knows which zone to create the disk in.'},
+        {s:2, pvc:'Pending', pv:'creating', log:'ebs.csi.aws.com: creating 20Gi gp3 volume in ap-south-1b', cls:'in',
+         foot:'The CSI driver creates the real cloud disk in the pod\'s zone.'},
+        {s:3, pvc:'Bound',   pv:'Bound',    log:'pv/pvc-8f3c2a1b Bound to default/postgres-data', cls:'ok',
+         foot:'Bound. The PVC and PV are now a matched pair.'},
+        {s:4, pvc:'Bound',   pv:'Bound',    log:'volume attached to node-2 and mounted at /var/lib/postgresql/data', cls:'ok',
+         foot:'Mounted. The data now survives pod deletion, node failure and rescheduling.'}
+      ]
+    },
+    nosc: {
+      sc: {name:'fast-ssd', binding:'—', reclaim:'—', expand:'—', missing:true},
+      pvc: {access:'ReadWriteOnce', size:'20Gi', class:'fast-ssd'},
+      steps: [
+        {s:0, pvc:'Pending', pv:null, log:'pvc/postgres-data created — Pending', cls:''},
+        {s:0, pvc:'Pending', pv:null, err:'sc',
+         log:'no persistent volumes available for this claim and no storage class is set', cls:'er',
+         foot:'The PVC asks for storageClassName: fast-ssd, which does not exist. It will stay Pending forever with no further events. Check: kubectl get storageclass'}
+      ]
+    },
+    rwx: {
+      sc: {name:'gp3', binding:'WaitForFirstConsumer', reclaim:'Delete', expand:'true'},
+      pvc: {access:'ReadWriteMany', size:'20Gi', class:'gp3'},
+      steps: [
+        {s:0, pvc:'Pending', pv:null, log:'pvc/postgres-data created — ReadWriteMany requested', cls:''},
+        {s:1, pvc:'Pending', pv:null, log:'pod scheduled; provisioner invoked', cls:'in'},
+        {s:1, pvc:'Pending', pv:null, err:'pvc',
+         log:'failed to provision volume: invalid AccessModes [ReadWriteMany]: only ReadWriteOnce and ReadWriteOncePod are supported', cls:'er',
+         foot:'EBS is BLOCK storage — single-attach by design. RWX needs a FILE backend (EFS, Filestore, NFS). Better still: redesign so each pod has its own RWO volume and shared files live in object storage.'}
+      ]
+    },
+    az: {
+      sc: {name:'gp3-immediate', binding:'Immediate', reclaim:'Delete', expand:'true'},
+      pvc: {access:'ReadWriteOnce', size:'20Gi', class:'gp3-immediate'},
+      steps: [
+        {s:0, pvc:'Pending', pv:null, log:'pvc/postgres-data created', cls:''},
+        {s:2, pvc:'Pending', pv:'creating', log:'binding mode Immediate — provisioning NOW, before any pod exists', cls:'wn'},
+        {s:3, pvc:'Bound',   pv:'Bound',    log:'pv/pvc-8f3c2a1b created in ap-south-1a and Bound', cls:'ok',
+         foot:'Bound — but the zone was chosen arbitrarily, with no idea where the pod will run.'},
+        {s:3, pvc:'Bound',   pv:'Bound',    err:'pv',
+         log:'0/6 nodes are available: 4 node(s) had volume node affinity conflict, 2 Insufficient cpu', cls:'er',
+         foot:'The pod was scheduled to ap-south-1b, but an EBS volume cannot cross an availability zone. The pod is Pending forever. THE FIX: volumeBindingMode: WaitForFirstConsumer — schedule the pod first, then provision the disk where it landed.'}
+      ]
+    },
+    multi: {
+      sc: {name:'gp3', binding:'WaitForFirstConsumer', reclaim:'Delete', expand:'true'},
+      pvc: {access:'ReadWriteOnce', size:'20Gi', class:'gp3'},
+      steps: [
+        {s:3, pvc:'Bound', pv:'Bound', log:'deployment/db replicas: 3 — all referencing claimName: postgres-data', cls:'wn'},
+        {s:4, pvc:'Bound', pv:'Bound', log:'db-7c8d-aa1bb on node-1: volume attached, container Running', cls:'ok'},
+        {s:4, pvc:'Bound', pv:'Bound', err:'pv',
+         log:'db-7c8d-cc2dd on node-2: Multi-Attach error for volume "pvc-8f3c2a1b" — already exclusively attached to one node', cls:'er',
+         foot:'ReadWriteOnce means one NODE. Pod 1 attached it on node-1; pods 2 and 3 landed elsewhere and are stuck in ContainerCreating forever. THE FIX: a StatefulSet with volumeClaimTemplates, giving each replica its own PVC and its own disk.'}
+      ]
+    },
+    deleted: {
+      sc: {name:'gp3', binding:'WaitForFirstConsumer', reclaim:'Delete', expand:'true'},
+      pvc: {access:'ReadWriteOnce', size:'20Gi', class:'gp3'},
+      steps: [
+        {s:4, pvc:'Bound', pv:'Bound', log:'everything healthy — 20Gi of production data', cls:'ok'},
+        {s:4, pvc:'Terminating', pv:'Bound', log:'$ kubectl delete pvc postgres-data', cls:'wn',
+         foot:'No confirmation prompt. No are-you-sure.'},
+        {s:0, pvc:'gone', pv:'Released', log:'pv/pvc-8f3c2a1b Released — reclaimPolicy is Delete', cls:'wn'},
+        {s:0, pvc:'gone', pv:'gone', err:'pv',
+         log:'ebs.csi.aws.com: deleting volume vol-0a1b2c3d4e5f — DELETED', cls:'er',
+         foot:'The cloud disk is destroyed. The data is unrecoverable. This is the DEFAULT on most clouds. Production data belongs on a StorageClass with reclaimPolicy: Retain, plus an admission policy that blocks accidental PVC deletion.'}
+      ]
+    }
+  };
+
+  var i = -1;
+
+  function cur() { return SC[document.getElementById('scenario').value]; }
+
+  function render() {
+    var s = cur();
+    var st = i >= 0 ? s.steps[i] : null;
+
+    // lifecycle bar
+    document.querySelectorAll('#life span').forEach(function (el) {
+      var n = +el.dataset.s;
+      el.classList.toggle('on',  !!st && n === st.s);
+      el.classList.toggle('was', !!st && n <  st.s);
+    });
+
+    function dl(el, rows) {
+      document.getElementById(el).innerHTML = rows.map(function (r) {
+        return '<dt>' + r[0] + '</dt><dd class="' + (r[2] || '') + '">' + r[1] + '</dd>';
+      }).join('');
+    }
+
+    var pvcStatus = st ? st.pvc : 'Pending';
+    dl('d-pvc', [
+      ['status', pvcStatus, 'st ' + (pvcStatus === 'Bound' ? 'g' : pvcStatus === 'gone' ? 'r' : 'a')],
+      ['access', s.pvc.access, s.pvc.access === 'ReadWriteMany' ? 'st a' : ''],
+      ['size', s.pvc.size, ''],
+      ['class', s.pvc.class, s.sc.missing ? 'st r' : '']
+    ]);
+
+    document.getElementById('sc-name').textContent = s.sc.name + (s.sc.missing ? ' (missing)' : '');
+    dl('d-sc', [
+      ['binding', s.sc.binding, s.sc.binding === 'Immediate' ? 'st a' : ''],
+      ['reclaim', s.sc.reclaim, s.sc.reclaim === 'Delete' ? 'st a' : ''],
+      ['expand', s.sc.expand, '']
+    ]);
+
+    var pvState = st ? st.pv : null;
+    document.getElementById('pv-name').textContent =
+      pvState === null ? '—' : pvState === 'creating' ? 'provisioning…' : pvState === 'gone' ? 'DELETED' : 'pvc-8f3c2a1b';
+    dl('d-pv', pvState && pvState !== 'creating' && pvState !== 'gone'
+      ? [['status', pvState, 'st ' + (pvState === 'Bound' ? 'g' : 'a')],
+         ['capacity', '20Gi', ''],
+         ['zone', SC[document.getElementById('scenario').value] === SC.az ? 'ap-south-1a' : 'ap-south-1b',
+          document.getElementById('scenario').value === 'az' ? 'st r' : ''],
+         ['reclaim', s.sc.reclaim, '']]
+      : [['status', pvState === 'gone' ? 'deleted' : pvState === 'creating' ? 'creating' : 'none',
+          'st ' + (pvState === 'gone' ? 'r' : '')]]);
+
+    ['c-pvc','c-sc','c-pv'].forEach(function (id) {
+      var el = document.getElementById(id);
+      el.className = 'card2';
+    });
+    if (st && st.err) document.getElementById('c-' + st.err).classList.add('err');
+    else if (pvcStatus === 'Bound') {
+      document.getElementById('c-pvc').classList.add('bound');
+      document.getElementById('c-pv').classList.add('bound');
+    }
+
+    document.getElementById('foot').innerHTML = st && st.foot
+      ? '<strong>' + escHtml(st.foot) + '</strong>'
+      : (st ? escHtml(st.log) : 'Pick a scenario and press <strong>Step</strong>.');
+  }
+
+  function stepFn() {
+    var s = cur();
+    if (i >= s.steps.length - 1) return;
+    i++;
+    var st = s.steps[i];
+    var el = document.getElementById('log');
+    var d = document.createElement('div');
+    d.innerHTML = '<span class="t">' + String(i + 1).padStart(2, '0') + '</span>  ' +
+                  '<span class="' + (st.cls || '') + '">' + escHtml(st.log) + '</span>';
+    el.appendChild(d);
+    el.scrollTop = el.scrollHeight;
+    render();
+  }
+
+  function reset() {
+    i = -1;
+    document.getElementById('log').innerHTML = '';
+    render();
+  }
+
+  document.getElementById('stepb').addEventListener('click', stepFn);
+  document.getElementById('resetb').addEventListener('click', reset);
+  document.getElementById('scenario').addEventListener('change', reset);
+
+  reset();
+  mountFooter();
+})();
+</script>
+</body>
+</html>

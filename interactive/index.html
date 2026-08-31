@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Playground · Kubernetes: Zero to Expert</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>&#9096;</text></svg>">
+<link rel="stylesheet" href="../assets/css/style.css?v=a8746339">
+<style>
+  .sim { position: relative; }
+  .sim .kills {
+    display: flex; align-items: flex-start; gap: 8px;
+    font-size: 12.4px; color: var(--text-faint); line-height: 1.5;
+    margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border);
+  }
+  .sim .kills b { color: var(--red); font-weight: 650; flex: none; }
+  .sim .go {
+    position: absolute; top: 18px; right: 18px;
+    width: 28px; height: 28px; border-radius: 8px;
+    display: grid; place-items: center;
+    background: var(--bg-sunken); border: 1px solid var(--border);
+    color: var(--text-faint);
+    transition: all var(--med) var(--spring);
+  }
+  a.card:hover .go {
+    background: var(--accent); border-color: transparent; color: #fff;
+    transform: translateX(3px);
+  }
+  .sim h3 { padding-right: 38px; }
+</style>
+</head>
+<body>
+
+<div class="hero" style="padding:56px 0 44px">
+  <div class="wrap">
+    <span class="eyebrow">Interactive</span>
+    <h1 style="font-size:clamp(1.9rem,4.6vw,2.9rem)">The Playground</h1>
+    <p class="lede">
+      Ten simulators for the concepts that are hardest to picture from prose. Every one is driveable —
+      change the inputs, break things on purpose, and watch what Kubernetes actually does.
+    </p>
+  </div>
+</div>
+
+<main>
+<section class="wrap">
+  <div class="grid" id="sims"></div>
+</section>
+
+<section class="wrap">
+  <div class="sec-head">
+    <h2>How to use these</h2>
+    <p>They are teaching tools, not toys. Each one has a specific misconception it is designed to kill.</p>
+  </div>
+  <div class="grid">
+    <div class="card">
+      <div class="card-top"><span class="num">1</span><h3>Read the lesson first</h3></div>
+      <p>Each simulator links back to the lesson it belongs to. The animation makes sense once you know
+         what you are looking at.</p>
+    </div>
+    <div class="card">
+      <div class="card-top"><span class="num">2</span><h3>Break it deliberately</h3></div>
+      <p>Every simulator has failure modes built in. Trigger them on purpose — recognising a failure's
+         signature is worth more than knowing the happy path.</p>
+    </div>
+    <div class="card">
+      <div class="card-top"><span class="num">3</span><h3>Predict before you press</h3></div>
+      <p>Say out loud what you think will happen, then run it. Where you were wrong is exactly what you
+         had not understood.</p>
+    </div>
+    <div class="card">
+      <div class="card-top"><span class="num">4</span><h3>Then do it for real</h3></div>
+      <p>Every lesson ends with a hands-on lab that reproduces the same behaviour on a live cluster.
+         The simulator is the map; the lab is the territory.</p>
+    </div>
+  </div>
+</section>
+</main>
+
+<script src="../assets/js/curriculum.js?v=d20f7bea"></script>
+<script src="../assets/js/app.js?v=87a32c5d"></script>
+<script>
+(function () {
+  mountTopbar('interactive');
+
+  /* curriculum.js is loaded on demand by the command palette; if it is
+     already there we can show the lesson number on each card. */
+  function lessonNo(id) {
+    if (typeof LESSONS === 'undefined') return '';
+    var i = LESSONS.findIndex(function (l) { return l.id === id; });
+    return i === -1 ? '' : (i + 1);
+  }
+
+  var SIMS = [
+    { f: 'architecture.html', icon: '🧠', t: 'Cluster Simulator',
+      d: 'Step through everything that happens when you run kubectl apply — six control loops, none of which call each other. Includes an RBAC-denial mode.',
+      kills: 'the idea that something orchestrates the orchestration',
+      lesson: '05-control-plane', label: 'Control Plane' },
+
+    { f: 'pod-lifecycle.html', icon: '🔄', t: 'Pod Lifecycle',
+      d: 'Every stage from API object to running container and back, with four scenarios including OOMKill and a failing init container.',
+      kills: '"Running means working"',
+      lesson: '08-pods', label: 'Pods' },
+
+    { f: 'networking.html', icon: '🌐', t: 'Packet Journey',
+      d: 'Nine hops from browser to pod. Break any one and see the exact error a user gets — 404 vs 503 vs 502.',
+      kills: 'guessing which layer broke',
+      lesson: '11-services', label: 'Services' },
+
+    { f: 'scheduler.html', icon: '📍', t: 'Scheduler Simulator',
+      d: 'Build a pod spec and watch six nodes get filtered and scored. Produces real FailedScheduling messages.',
+      kills: '"the scheduler looks at actual usage"',
+      lesson: '25-scheduling', label: 'Scheduling' },
+
+    { f: 'probes.html', icon: '💓', t: 'Probe Simulator',
+      d: 'Six scenarios on a live timeline. Run the two database-blip cases back to back to see a liveness probe cause its own outage.',
+      kills: 'putting dependencies in a liveness probe',
+      lesson: '23-probes', label: 'Probes' },
+
+    { f: 'rollout.html', icon: '🚀', t: 'Rollout Simulator',
+      d: 'Deploy a good version and a broken one with different maxSurge/maxUnavailable, and watch available capacity.',
+      kills: '"a stalled rollout means the site is down"',
+      lesson: '24-rollouts', label: 'Rollouts' },
+
+    { f: 'hpa.html', icon: '📈', t: 'HPA Simulator',
+      d: 'The scaling formula computed live against traffic patterns you choose, with the tolerance band and stabilization windows visible.',
+      kills: '"utilisation is a percentage of the node"',
+      lesson: '26-hpa', label: 'Autoscaling' },
+
+    { f: 'storage.html', icon: '💾', t: 'Storage Simulator',
+      d: 'PVC to PV binding, plus the four classic failures: no StorageClass, RWX on block storage, AZ conflict, and Multi-Attach.',
+      kills: '"ReadWriteOnce means one pod"',
+      lesson: '18-pv-pvc', label: 'Storage' },
+
+    { f: 'rbac.html', icon: '🔐', t: 'RBAC Explorer',
+      d: 'Seven subjects, ten resources, seven verbs. See exactly why a permission is granted or denied, with a full matrix.',
+      kills: '"I will just grant cluster-admin"',
+      lesson: '28-rbac', label: 'RBAC' },
+
+    { f: 'troubleshoot.html', icon: '🔧', t: 'Debugging Trainer',
+      d: 'Ten real failures with real command output. Investigate, then name the cause. Scored.',
+      kills: 'answering before you look',
+      lesson: '37-troubleshooting', label: 'Troubleshooting' }
+  ];
+
+  document.getElementById('sims').innerHTML = SIMS.map(function (s, i) {
+    return '<a class="card sim" href="' + s.f + '">' +
+      '<span class="go"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M12 5l7 7-7 7"/></svg></span>' +
+      '<div class="card-top"><span class="num">' + s.icon + '</span><h3>' + escHtml(s.t) + '</h3></div>' +
+      '<p>' + escHtml(s.d) + '</p>' +
+      '<div class="kills"><b>Kills</b><span>' + escHtml(s.kills) + '</span></div>' +
+      '<div class="meta">' +
+        '<span class="pill lab">' + escHtml(s.label) + '</span>' +
+        '<span class="pill">Lesson ' + (typeof lessonNo === 'function' ? lessonNo(s.lesson) : '') + '</span>' +
+      '</div>' +
+    '</a>';
+  }).join('');
+  wireReveal();
+
+  mountFooter();
+})();
+</script>
+</body>
+</html>

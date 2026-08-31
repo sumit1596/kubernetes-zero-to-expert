@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en" data-root="">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kubernetes: Zero to Expert</title>
+<meta name="description" content="A free, interactive Kubernetes study guide for absolute beginners — 47 lessons, 10 animated simulators, 12 labs, quizzes and a real production case study.">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>&#9096;</text></svg>">
+<link rel="stylesheet" href="assets/css/style.css?v=a8746339">
+<style>
+  /* ---- page-specific: hero orbit, path rail, level header ---- */
+  .hero-grid {
+    display: grid;
+    gap: 48px;
+    align-items: center;
+    grid-template-columns: 1fr;
+  }
+  @media (min-width: 1040px) { .hero-grid { grid-template-columns: 1.25fr .75fr; } }
+
+  .orbit { position: relative; aspect-ratio: 1; max-width: 380px; margin-inline: auto; width: 100%; }
+  .orbit svg { width: 100%; height: 100%; overflow: visible; }
+  .orbit .ring-o { fill: none; stroke: var(--border); stroke-width: 1; }
+  .orbit .arc {
+    fill: none; stroke: url(#og); stroke-width: 2; stroke-linecap: round;
+    transform-origin: 50% 50%;
+  }
+  .orbit .a1 { animation: spin 22s linear infinite; }
+  .orbit .a2 { animation: spin 34s linear infinite reverse; }
+  .orbit .a3 { animation: spin 48s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .orbit .node-o { fill: var(--bg-elev); stroke: var(--border-strong); stroke-width: 1.5; }
+  .orbit .node-hot { fill: var(--accent); stroke: none; }
+  .orbit .core { fill: url(#og); }
+  .orbit text {
+    font: 600 8.5px var(--mono);
+    fill: var(--text-faint);
+    text-anchor: middle;
+    letter-spacing: .06em;
+  }
+  @media (prefers-reduced-motion: reduce) { .orbit .arc { animation: none; } }
+
+  /* level header row */
+  .lvl-head {
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    margin: 58px 0 22px; padding-top: 30px; border-top: 1px solid var(--border);
+    position: relative;
+  }
+  .lvl-head:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+  .lvl-head::before {
+    content: ""; position: absolute; top: -1px; left: 0;
+    width: 84px; height: 1px; background: var(--grad);
+  }
+  .lvl-head:first-child::before { display: none; }
+  .lvl-title { font-size: 1.42rem; font-weight: 700; letter-spacing: -.03em; margin: 0; }
+  .lvl-sub { color: var(--text-muted); font-size: 14px; flex: 1; min-width: 220px; }
+
+  /* the four-step path */
+  .path { display: grid; gap: 0; grid-template-columns: 1fr; counter-reset: step; }
+  @media (min-width: 860px) { .path { grid-template-columns: repeat(4, 1fr); } }
+  .step { position: relative; padding: 26px 22px 22px; }
+  .step::before {
+    counter-increment: step;
+    content: counter(step);
+    display: grid; place-items: center;
+    width: 38px; height: 38px; margin-bottom: 16px;
+    border-radius: 11px;
+    font-family: var(--mono); font-size: 14px; font-weight: 700;
+    background: var(--bg-elev); border: 1px solid var(--border-strong);
+    color: var(--accent);
+    position: relative; z-index: 1;
+  }
+  /* connector line between steps */
+  @media (min-width: 860px) {
+    .step:not(:last-child)::after {
+      content: ""; position: absolute; top: 45px; left: calc(22px + 38px + 12px); right: -10px;
+      height: 1px; background: linear-gradient(90deg, var(--border-strong), transparent);
+    }
+  }
+  .step h3 { margin: 0 0 6px; font-size: 15.5px; font-weight: 650; letter-spacing: -.015em; }
+  .step p { margin: 0; font-size: 13.6px; color: var(--text-muted); line-height: 1.6; }
+
+  /* outcome list */
+  .outcomes { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); }
+  .outcome {
+    display: flex; gap: 14px; align-items: flex-start;
+    padding: 18px 20px; border-radius: var(--radius);
+    background: var(--glass); border: 1px solid var(--border);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    transition: border-color var(--med) var(--ease), transform var(--med) var(--spring);
+  }
+  .outcome:hover { border-color: var(--border-strong); transform: translateY(-3px); }
+  .outcome .tick {
+    flex: none; width: 26px; height: 26px; border-radius: 8px;
+    display: grid; place-items: center;
+    background: var(--green-soft); color: var(--green);
+    border: 1px solid color-mix(in srgb, var(--green) 35%, transparent);
+  }
+  .outcome h3 { margin: 0 0 4px; font-size: 15px; font-weight: 640; }
+  .outcome p { margin: 0; font-size: 13.5px; color: var(--text-muted); line-height: 1.6; }
+
+  #progress-line {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    font-size: 13.5px; color: var(--text-muted);
+    margin: -6px 0 26px; padding: 13px 17px;
+    border-radius: var(--radius-sm);
+    background: var(--glass); border: 1px solid var(--border);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  }
+  #progress-line .track {
+    flex: 1; min-width: 140px; height: 5px; border-radius: 3px;
+    background: var(--bg-sunken); overflow: hidden;
+  }
+  #progress-line .track i {
+    display: block; height: 100%; border-radius: 3px;
+    background: var(--grad); width: 0;
+    transition: width .8s var(--ease);
+  }
+</style>
+</head>
+<body>
+
+<!-- ============================ HERO ============================ -->
+<div class="hero">
+  <div class="wrap">
+    <div class="hero-grid">
+      <div>
+        <span class="eyebrow">Free &middot; Open source &middot; No prior knowledge</span>
+        <h1>Learn Kubernetes<br><span class="grad">from absolute zero to expert.</span></h1>
+        <p class="lede">
+          You do not need to know containers, networking, YAML, or the cloud. Start at lesson&nbsp;1 and
+          you will finish able to design, ship, debug and defend a production cluster — the same way
+          teams running hundreds of live microservices actually do it.
+        </p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="lesson.html?id=01-why-kubernetes">
+            Start Lesson 1
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M12 5l7 7-7 7"/></svg>
+          </a>
+          <a class="btn btn-ghost" href="interactive/index.html">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5.5v13l11-6.5z"/></svg>
+            Open the Playground
+          </a>
+          <a class="btn btn-ghost" href="#curriculum">Browse all 47 lessons</a>
+        </div>
+      </div>
+
+      <!-- decorative orbital diagram -->
+      <div class="orbit" aria-hidden="true">
+        <svg viewBox="0 0 200 200">
+          <defs>
+            <linearGradient id="og" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0"   stop-color="#7c6cff"/>
+              <stop offset=".5"  stop-color="#22d3ee"/>
+              <stop offset="1"   stop-color="#34d399"/>
+            </linearGradient>
+          </defs>
+
+          <circle class="ring-o" cx="100" cy="100" r="42"/>
+          <circle class="ring-o" cx="100" cy="100" r="66"/>
+          <circle class="ring-o" cx="100" cy="100" r="90"/>
+
+          <circle class="arc a1" cx="100" cy="100" r="42" stroke-dasharray="66 198"/>
+          <circle class="arc a2" cx="100" cy="100" r="66" stroke-dasharray="90 325"/>
+          <circle class="arc a3" cx="100" cy="100" r="90" stroke-dasharray="120 445"/>
+
+          <!-- control plane core -->
+          <circle class="core" cx="100" cy="100" r="15"/>
+          <text x="100" y="103" style="fill:#fff;font-size:7px">API</text>
+
+          <!-- orbiting nodes -->
+          <circle class="node-hot" cx="100" cy="58"  r="5"/><text x="100" y="48">etcd</text>
+          <circle class="node-o"   cx="142" cy="100" r="5"/><text x="163" y="103">sched</text>
+          <circle class="node-o"   cx="100" cy="142" r="5"/><text x="100" y="157">ctrl</text>
+          <circle class="node-o"   cx="58"  cy="100" r="5"/><text x="36"  y="103">proxy</text>
+
+          <circle class="node-o" cx="147" cy="53"  r="4"/><text x="169" y="44">node</text>
+          <circle class="node-o" cx="53"  cy="147" r="4"/><text x="33"  y="162">node</text>
+          <circle class="node-o" cx="100" cy="10"  r="4"/>
+          <circle class="node-o" cx="171" cy="145" r="4"/>
+          <circle class="node-o" cx="29"  cy="55"  r="4"/>
+        </svg>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><b id="s-lessons">47</b><span>Lessons</span></div>
+      <div class="stat"><b id="s-hours">18</b><span>Hours</span></div>
+      <div class="stat"><b>10</b><span>Simulators</span></div>
+      <div class="stat"><b>12</b><span>Labs</span></div>
+      <div class="stat"><b>73</b><span>Manifests</span></div>
+      <div class="stat"><b>150+</b><span>Interview Qs</span></div>
+    </div>
+  </div>
+</div>
+
+<main id="main">
+
+<!-- ============================ HOW TO USE ============================ -->
+<section class="wrap" id="how">
+  <div class="sec-head">
+    <span class="eyebrow">The method</span>
+    <h2>How to use this guide</h2>
+    <p>Four levels, in order. Each lesson is short, ends with a lab, and links to the next one.</p>
+  </div>
+
+  <div class="path">
+    <div class="step">
+      <h3>Read the lesson</h3>
+      <p>Plain-English explanation first, real analogy second, YAML explained line by line third.
+         Nothing is assumed.</p>
+    </div>
+    <div class="step">
+      <h3>Run the commands</h3>
+      <p>Every command shows what it does, why you would use it, and the output you should expect.
+         Type them — do not just read them.</p>
+    </div>
+    <div class="step">
+      <h3>Play with the simulator</h3>
+      <p>When a concept is hard to picture — the scheduler, rolling updates, probes — there is an
+         animation you can drive yourself.</p>
+    </div>
+    <div class="step">
+      <h3>Break something</h3>
+      <p>Each level ends with debugging practice: a broken cluster and no hints. This is the part
+         that turns knowledge into skill.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ CURRICULUM ============================ -->
+<section class="wrap" id="curriculum">
+  <div class="sec-head">
+    <span class="eyebrow">47 lessons</span>
+    <h2>The curriculum</h2>
+    <p>Tick lessons off as you finish them — your progress is saved in this browser.</p>
+  </div>
+
+  <div class="searchbox">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+      <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/>
+    </svg>
+    <input id="search" type="search"
+           placeholder="Filter lessons — try &quot;crashloop&quot;, &quot;ingress&quot;, &quot;spot&quot;, &quot;rbac&quot;…"
+           autocomplete="off" aria-label="Filter lessons">
+    <span class="hint" id="searchhint"></span>
+  </div>
+
+  <div id="progress-line"></div>
+  <div id="curriculum-body"></div>
+</section>
+
+<!-- ============================ EXTRAS ============================ -->
+<section class="wrap" id="extras">
+  <div class="sec-head">
+    <span class="eyebrow">Practice</span>
+    <h2>Beyond the lessons</h2>
+    <p>Practice, reference material, and the production platform this guide is grounded in.</p>
+  </div>
+  <div class="grid" id="extras-body"></div>
+</section>
+
+<!-- ============================ OUTCOMES ============================ -->
+<section class="wrap" id="outcomes">
+  <div class="sec-head">
+    <span class="eyebrow">Outcomes</span>
+    <h2>What you will be able to do at the end</h2>
+    <p>Not "have heard of" — actually do, on a real cluster, under pressure.</p>
+  </div>
+  <div class="outcomes" id="outcomes-body"></div>
+</section>
+
+</main>
+
+<script src="assets/js/curriculum.js?v=d20f7bea"></script>
+<script src="assets/js/app.js?v=87a32c5d"></script>
+<script>
+(function () {
+  mountTopbar('curriculum');
+
+  document.getElementById('s-lessons').textContent = LESSONS.length;
+  document.getElementById('s-hours').textContent = Math.round(totalMinutes() / 60);
+
+  var body = document.getElementById('curriculum-body');
+
+  /* ---------- lesson card ---------- */
+  function cardHTML(l, n) {
+    var done = Progress.has(l.id);
+    var lv = levelOf(l.lvl);
+    return '<a class="card" href="lesson.html?id=' + l.id + '" data-id="' + l.id + '" ' +
+             'data-search="' + escHtml((l.title + ' ' + l.desc + ' ' + l.tags.join(' ')).toLowerCase()) + '">' +
+             '<div class="card-top">' +
+               '<span class="num">' + n + '</span>' +
+               '<h3>' + escHtml(l.title) + '</h3>' +
+             '</div>' +
+             '<p>' + escHtml(l.desc) + '</p>' +
+             '<div class="meta">' +
+               '<span class="pill ' + lv.tag + '">' + lv.name + '</span>' +
+               '<span class="pill">' + l.min + ' min</span>' +
+               (l.demo ? '<span class="pill lab">Simulator</span>' : '') +
+               (l.lab ? '<span class="pill lab">Hands-on</span>' : '') +
+               (done ? '<span class="pill done">&#10003; Done</span>' : '') +
+             '</div>' +
+           '</a>';
+  }
+
+  /* ---------- progress ring ---------- */
+  function ringHTML(pct) {
+    return '<div class="ring" style="--p:' + pct + '">' +
+             '<svg viewBox="0 0 36 36">' +
+               '<circle class="track" cx="18" cy="18" r="15.9"/>' +
+               '<circle class="bar" cx="18" cy="18" r="15.9" pathLength="100"/>' +
+             '</svg><b>' + pct + '</b></div>';
+  }
+
+  function draw() {
+    var html = '';
+    LEVELS.forEach(function (lv) {
+      var items = byLevel(lv.id);
+      var mins = items.reduce(function (a, l) { return a + l.min; }, 0);
+      var doneN = items.filter(function (l) { return Progress.has(l.id); }).length;
+      var pct = Math.round((doneN / items.length) * 100);
+
+      html += '<div class="lvl-head">' +
+                ringHTML(pct) +
+                '<div>' +
+                  '<h3 class="lvl-title">' + lv.name + '</h3>' +
+                  '<span class="pill ' + lv.tag + '">' + items.length + ' lessons</span> ' +
+                  '<span class="pill">~' + Math.round(mins / 60) + 'h</span>' +
+                '</div>' +
+                '<span class="lvl-sub">' + escHtml(lv.blurb) + '</span>' +
+              '</div>' +
+              '<div class="grid">' +
+                items.map(function (l) { return cardHTML(l, lessonIndex(l.id) + 1); }).join('') +
+              '</div>';
+    });
+    body.innerHTML = html;
+    drawProgress();
+    wireReveal();
+  }
+
+  function drawProgress() {
+    var n = Progress.count(), total = LESSONS.length;
+    var pct = Math.round((n / total) * 100);
+    var line = document.getElementById('progress-line');
+
+    line.innerHTML =
+      '<strong style="color:var(--text);font-variant-numeric:tabular-nums">' + n + ' / ' + total + '</strong>' +
+      '<span class="track"><i id="ptrack"></i></span>' +
+      '<span style="font-variant-numeric:tabular-nums">' + pct + '%</span>' +
+      (n ? ' <a href="#" id="resetprog">Reset</a>'
+         : ' <span style="color:var(--text-faint)">Mark lessons complete as you finish them</span>');
+
+    requestAnimationFrame(function () {
+      var t = document.getElementById('ptrack');
+      if (t) t.style.width = pct + '%';
+    });
+
+    var rp = document.getElementById('resetprog');
+    if (rp) rp.addEventListener('click', function (e) {
+      e.preventDefault();
+      if (confirm('Clear your saved progress for all lessons?')) { Progress.reset(); draw(); }
+    });
+  }
+
+  draw();
+
+  /* ---------- extras ---------- */
+  document.getElementById('extras-body').innerHTML = EXTRAS.map(function (x) {
+    return '<a class="card" href="' + x.file + '">' +
+             '<div class="card-top"><span class="num">' + x.icon + '</span><h3>' + escHtml(x.title) + '</h3></div>' +
+             '<p>' + escHtml(x.desc) + '</p>' +
+           '</a>';
+  }).join('');
+
+  /* ---------- outcomes ---------- */
+  var OUT = [
+    ['Ship an app', 'Containerise it, write the Deployment, expose it through a Service and Ingress, and roll out a new version with zero downtime.'],
+    ['Debug an outage', 'Read a pod stuck in CrashLoopBackOff, Pending or ImagePullBackOff and know the fix in under a minute.'],
+    ['Make it scale', 'Set requests and limits properly, configure HPA and KEDA, and let the cluster add nodes on demand without setting money on fire.'],
+    ['Make it safe', 'Non-root containers, RBAC least privilege, network policies, scanned images and admission control that blocks bad manifests.'],
+    ['Run it in production', 'Multi-AZ HA, PodDisruptionBudgets, graceful shutdown, backups you have actually restored, and GitOps-driven releases.'],
+    ['Pass the interview', '150+ questions with answers, from "what is a pod" to "design a multi-region platform for 300 services".']
+  ];
+  document.getElementById('outcomes-body').innerHTML = OUT.map(function (o) {
+    return '<div class="outcome">' +
+      '<span class="tick"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5.5 5.5L20 6.5"/></svg></span>' +
+      '<div><h3>' + escHtml(o[0]) + '</h3><p>' + escHtml(o[1]) + '</p></div>' +
+    '</div>';
+  }).join('');
+
+  /* ---------- filter ---------- */
+  var input = document.getElementById('search');
+  var hint  = document.getElementById('searchhint');
+
+  input.addEventListener('input', function () {
+    var q = input.value.trim().toLowerCase();
+    var shown = 0;
+    body.querySelectorAll('.card').forEach(function (c) {
+      var hit = !q || c.dataset.search.indexOf(q) !== -1;
+      c.style.display = hit ? '' : 'none';
+      if (hit) { shown++; c.classList.add('in'); }
+    });
+    body.querySelectorAll('.lvl-head').forEach(function (b) {
+      var grid = b.nextElementSibling;
+      var any = Array.prototype.some.call(grid.querySelectorAll('.card'), function (c) {
+        return c.style.display !== 'none';
+      });
+      b.style.display = any ? '' : 'none';
+      grid.style.display = any ? '' : 'none';
+    });
+    hint.textContent = q ? shown + ' match' + (shown === 1 ? '' : 'es') : '';
+  });
+
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { input.value = ''; input.dispatchEvent(new Event('input')); input.blur(); }
+  });
+
+  mountFooter();
+})();
+</script>
+</body>
+</html>

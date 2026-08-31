@@ -1,0 +1,33 @@
+# PodDisruptionBudgets protect against VOLUNTARY disruption: node drains,
+# cluster autoscaler scale-down, Karpenter consolidation, VPA resizing.
+# They cannot help with a node catching fire.
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: web
+spec:
+  # USE A PERCENTAGE. minAvailable equal to your replica count means
+  # "allowed disruptions: 0" permanently - node upgrades hang forever, the
+  # autoscaler can never remove a node, and the cluster slowly ossifies.
+  minAvailable: 50%
+  selector:
+    matchLabels: {app: web}
+  # 1.27+: fixes a nasty deadlock. By default a PDB counts only HEALTHY pods,
+  # so if all your pods are broken it refuses to evict any of them - and you
+  # cannot drain the node to fix it. An unhealthy pod provides no availability
+  # to protect.
+  unhealthyPodEvictionPolicy: AlwaysAllow
+---
+# The most commonly missed SPOF: a single-replica ingress controller.
+# Every request in the cluster passes through it.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ingress-nginx
+  namespace: ingress-nginx
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ingress-nginx

@@ -1,0 +1,21 @@
+# Init containers run to completion, in order, BEFORE app containers.
+#   kubectl apply -f 04-init-containers.yaml
+#   kubectl get pod init-demo --watch     # Init:0/2 -> Init:1/2 -> Running
+apiVersion: v1
+kind: Pod
+metadata:
+  name: init-demo
+spec:
+  initContainers:
+    - name: wait-for-dep       # runs FIRST, must exit 0
+      image: busybox:1.36
+      command:
+        - sh
+        - -c
+        - 'echo "waiting for a dependency..."; sleep 8; echo "ready"'
+    - name: setup-perms        # runs SECOND, only if the first succeeded
+      image: busybox:1.36
+      command: ["sh", "-c", "echo 'setting up'; sleep 3"]
+  containers:
+    - name: app                # starts only after BOTH init containers exit 0
+      image: nginx:1.27

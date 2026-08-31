@@ -1,0 +1,40 @@
+# A fully hardened pod - compliant with Pod Security "restricted".
+#   kubectl apply -f 01-securitycontext-hardened.yaml
+#   kubectl exec hardened -- id                          # uid=101, not root
+#   kubectl exec hardened -- grep CapEff /proc/1/status  # 0000000000000000
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hardened
+spec:
+  securityContext:                 # POD level: applies to every container
+    runAsNonRoot: true             # kubelet REFUSES to start if the image is root
+    runAsUser: 101
+    runAsGroup: 101
+    fsGroup: 101                   # chowns volumes so a non-root user can write
+    fsGroupChangePolicy: OnRootMismatch   # skip chown if already correct -
+                                          # on a big volume this saves minutes
+    seccompProfile:
+      type: RuntimeDefault         # blocks ~44 dangerous syscalls
+  containers:
+    - name: app
+      image: nginxinc/nginx-unprivileged:1.27
+      securityContext:             # CONTAINER level: overrides + extra fields
+        allowPrivilegeEscalation: false   # sets no_new_privs; free to set
+        readOnlyRootFilesystem: true      # no webshells, no tampering
+        privileged: false
+        capabilities:
+          drop: ["ALL"]            # most web apps need NONE
+          # add: ["NET_BIND_SERVICE"]   # only for ports below 1024 - and a
+                                        # Service can map 80 -> 8080 for free
+      resources:
+        requests: {cpu: 50m, memory: 64Mi}
+        limits:   {memory: 128Mi}
+      volumeMounts:                # readOnlyRootFilesystem needs these
+        - {name: tmp,   mountPath: /tmp}
+        - {name: cache, mountPath: /var/cache/nginx}
+        - {name: run,   mountPath: /var/run}
+  volumes:
+    - {name: tmp,   emptyDir: {sizeLimit: 64Mi}}
+    - {name: cache, emptyDir: {sizeLimit: 128Mi}}
+    - {name: run,   emptyDir: {sizeLimit: 16Mi}}

@@ -1,0 +1,16 @@
+# The default Service type - internal only. About 95% of Services.
+#   kubectl apply -f 01-service-clusterip.yaml
+#   kubectl get endpointslices -l kubernetes.io/service-name=web   # <- check this first
+apiVersion: v1
+kind: Service
+metadata:
+  name: web                    # THIS IS THE DNS NAME callers use
+spec:
+  type: ClusterIP              # default; can be omitted
+  selector:
+    app: web                   # must match the POD labels, not the Deployment's
+  ports:
+    - name: http               # required when there is more than one port
+      port: 80                 # what CALLERS connect to
+      targetPort: http         # the POD's port - by NAME, so the app can move it
+      protocol: TCP

@@ -1,0 +1,27 @@
+# macOS
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+
+# editors
+.vscode/
+.idea/
+*.swp
+*~
+
+# node (only used by the optional tooling in tools/)
+node_modules/
+package-lock.json
+npm-debug.log*
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# local scratch
+*.log
+.tmp/
+tools/sanitise-local.json

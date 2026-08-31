@@ -1,0 +1,28 @@
+# A minimal Deployment. Compare with 08-production/01-full-production.yaml.
+#   kubectl apply -f 01-deployment-basic.yaml
+#   kubectl get deploy,rs,pods -l app=web
+apiVersion: apps/v1            # Deployments live in the "apps" API group
+kind: Deployment
+metadata:
+  name: web
+  labels:
+    app: web
+spec:
+  replicas: 3
+  selector:                    # IMMUTABLE after creation - choose carefully
+    matchLabels:
+      app: web
+  template:                    # the blueprint for pods this Deployment creates
+    metadata:
+      labels:
+        app: web               # MUST satisfy spec.selector.matchLabels above
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27
+          ports:
+            - containerPort: 80
+              name: http
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits:   {memory: 128Mi}

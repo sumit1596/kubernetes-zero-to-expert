@@ -1,0 +1,44 @@
+# Step 3: allow exactly what this workload needs.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: checkout-allow
+spec:
+  podSelector:
+    matchLabels: {app: checkout}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - {protocol: TCP, port: 8000}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: postgres}
+      ports:
+        - {protocol: TCP, port: 5432}
+---
+# Egress to the internet but NOT to the cluster or the cloud metadata endpoint.
+# Blocking 169.254.169.254 stops a compromised pod stealing the NODE's IAM
+# credentials, which would bypass all your IRSA work.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: external-only
+spec:
+  podSelector:
+    matchLabels: {app: fetcher}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.169.254/32     # cloud instance metadata

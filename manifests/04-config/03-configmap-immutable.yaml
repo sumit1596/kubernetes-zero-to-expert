@@ -1,0 +1,11 @@
+# Immutable ConfigMaps: the kubelet stops watching them (a real API server
+# load reduction at scale) and accidental edits become impossible.
+# To change config you create -v3 and update the Deployment - which is a
+# rollout, with history and rollback.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config-v2
+immutable: true
+data:
+  LOG_LEVEL: "warn"

@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rollout Simulator · Kubernetes: Zero to Expert</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>&#9096;</text></svg>">
+<link rel="stylesheet" href="../assets/css/style.css?v=a8746339">
+<style>
+  .podrow { display: flex; gap: 7px; flex-wrap: wrap; min-height: 62px; align-items: flex-start; }
+  .pod {
+    width: 78px; padding: 7px 6px; border-radius: 8px; text-align: center;
+    border: 1.5px solid var(--border); background: var(--bg-elev);
+    font-size: 10px; font-family: var(--mono); line-height: 1.35;
+    transition: all .3s ease;
+  }
+  .pod b { display: block; font-size: 11px; font-weight: 800; margin-bottom: 2px; }
+  .pod.v1        { border-color: var(--cyan);  background: var(--cyan-soft); }
+  .pod.v1 b      { color: var(--cyan); }
+  .pod.v2        { border-color: var(--green); background: var(--green-soft); }
+  .pod.v2 b      { color: var(--green); }
+  .pod.starting  { border-style: dashed; opacity: .8; }
+  .pod.terminating { opacity: .35; border-style: dashed; }
+  .pod.broken    { border-color: var(--red); background: var(--red-soft); }
+  .pod.broken b  { color: var(--red); }
+
+  .capline { height: 30px; position: relative; margin: 12px 0 4px; }
+  .capline .want {
+    position: absolute; left: 0; right: 0; top: 14px; height: 2px;
+    background: var(--accent); opacity: .55;
+  }
+  .capline .lbl { position: absolute; right: 0; top: 0; font-size: 10.5px; color: var(--accent); font-family: var(--mono); }
+
+  .meterrow { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); margin: 14px 0; }
+  .meter { background: var(--bg-sunken); border-radius: 9px; padding: 10px 12px; }
+  .meter b { display: block; font-size: 22px; font-weight: 800; letter-spacing: -.02em; font-family: var(--mono); }
+  .meter span { font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--text-faint); font-weight: 700; }
+  .meter.bad b { color: var(--red); }
+  .meter.ok  b { color: var(--green); }
+</style>
+</head>
+<body>
+
+<div class="layout" style="grid-template-columns:1fr">
+<article class="prose fade" style="max-width:1000px">
+
+  <div class="crumbs">
+    <a href="../index.html">Home</a> <span>/</span>
+    <a href="index.html">Playground</a> <span>/</span>
+    <span>Rollout Simulator</span>
+  </div>
+
+  <h1>maxSurge, maxUnavailable, and the safety brake</h1>
+
+  <p class="muted">
+    Deploy a good version and a broken one, with different settings, and watch what happens to
+    available capacity. This is <a href="../lesson.html?id=24-rollouts">Lesson 24</a>.
+  </p>
+
+  <div class="demo">
+    <div class="demo-head">Deployment</div>
+    <div class="demo-body">
+
+      <div class="controls">
+        <span class="field">replicas <input type="number" id="replicas" min="2" max="10" value="4" style="width:64px"></span>
+        <span class="field">maxSurge
+          <select id="surge">
+            <option value="0">0</option>
+            <option value="25" selected>25%</option>
+            <option value="50">50%</option>
+            <option value="100">100%</option>
+          </select>
+        </span>
+        <span class="field">maxUnavailable
+          <select id="unavail">
+            <option value="0" selected>0%</option>
+            <option value="25">25%</option>
+            <option value="50">50%</option>
+          </select>
+        </span>
+      </div>
+
+      <div class="controls">
+        <button class="ctl" id="deploy" type="button">▶ Deploy v2 (healthy)</button>
+        <button class="ctl sec" id="deploybad" type="button">Deploy v2 (broken image)</button>
+        <button class="ctl sec" id="undo" type="button">↩ Rollback</button>
+        <button class="ctl sec" id="resetb" type="button">Reset</button>
+        <span class="field">Speed <input type="range" id="speed" min="200" max="1600" value="700" step="100"></span>
+      </div>
+
+      <div class="meterrow">
+        <div class="meter" id="m-avail"><b>–</b><span>available</span></div>
+        <div class="meter"><b id="m-total">–</b><span>total pods</span></div>
+        <div class="meter"><b id="m-old">–</b><span>old (v1)</span></div>
+        <div class="meter"><b id="m-new">–</b><span>new (v2)</span></div>
+      </div>
+
+      <div class="capline">
+        <div class="want"></div>
+        <div class="lbl" id="wantlbl"></div>
+      </div>
+
+      <div class="podrow" id="pods"></div>
+
+      <div class="console" id="log" style="margin-top:16px"></div>
+    </div>
+    <div class="demo-foot" id="foot">
+      Set your strategy, then deploy. Watch the <strong>available</strong> counter — with
+      <code>maxUnavailable: 0%</code> it must never drop below the desired replica count.
+    </div>
+  </div>
+
+  <h2>Try these three</h2>
+
+  <ol>
+    <li><strong>replicas 4, surge 25%, unavailable 0%</strong> → deploy healthy. Total goes to 5, available never
+        drops below 4. This is the production default.</li>
+    <li><strong>Same settings</strong> → deploy <em>broken</em>. The rollout stalls with one
+        <code>ImagePullBackOff</code> pod and <strong>4 old pods still serving</strong>. Your site is fine.
+        You get an alert, not an outage.</li>
+    <li><strong>surge 25%, unavailable 50%</strong> → deploy broken. Now watch available drop to 2 while the
+        new pods never come up. That is a capacity dip caused entirely by one setting.</li>
+  </ol>
+
+  <div class="alert alert-important">
+    <div class="alert-title"><span aria-hidden="true">&#10024;</span>IMPORTANT</div>
+    <p>A stalled rollout is the safety mechanism <em>working</em>, not a bug. Alert on
+      <code>ProgressDeadlineExceeded</code> and make <code>kubectl rollout status --timeout</code> part of
+      your pipeline so a stalled deploy fails the build.</p>
+  </div>
+
+  <div class="alert alert-caution">
+    <div class="alert-title"><span aria-hidden="true">&#128721;</span>CAUTION</div>
+    <p>Set <strong>both</strong> surge and unavailable to 0 and press deploy. Kubernetes may not add a pod
+      and may not remove one, so no step is legal — the rollout deadlocks and eventually fails.</p>
+  </div>
+
+  <div class="pagenav">
+    <a href="index.html"><span class="dir">&larr; Back</span><span class="ttl">All simulators</span></a>
+    <a class="next" href="../lesson.html?id=24-rollouts"><span class="dir">Read the lesson &rarr;</span><span class="ttl">Rolling Updates &amp; Rollbacks</span></a>
+  </div>
+
+  <a class="backhome" href="../index.html">&#8962; Back to all lessons</a>
+</article>
+</div>
+
+<script src="../assets/js/app.js?v=87a32c5d"></script>
+<script>
+(function () {
+  mountTopbar('interactive');
+
+  var pods = [], seq = 0, timer = null, running = false, broken = false, tick = 0;
+
+  function cfg() {
+    var r = Math.max(2, Math.min(10, +document.getElementById('replicas').value || 4));
+    var pct = function (v) { return Math.floor(r * (v / 100)); };
+    return {
+      replicas: r,
+      surge:   pct(+document.getElementById('surge').value),
+      unavail: pct(+document.getElementById('unavail').value)
+    };
+  }
+
+  function log(msg, cls) {
+    var el = document.getElementById('log');
+    var line = document.createElement('div');
+    line.innerHTML = '<span class="t">t+' + String(tick).padStart(2, '0') + 's</span>  ' +
+                     (cls ? '<span class="' + cls + '">' + escHtml(msg) + '</span>' : escHtml(msg));
+    el.appendChild(line);
+    el.scrollTop = el.scrollHeight;
+  }
+
+  function mk(ver, state) {
+    return { id: ++seq, ver: ver, state: state || 'starting', age: 0 };
+  }
+
+  function reset() {
+    stop();
+    seq = 0; tick = 0; broken = false;
+    var c = cfg();
+    pods = [];
+    for (var i = 0; i < c.replicas; i++) pods.push(mk('v1', 'ready'));
+    document.getElementById('log').innerHTML = '';
+    log('deployment/web is at v1 with ' + c.replicas + ' ready replicas', 'ok');
+    render();
+    document.getElementById('foot').innerHTML =
+      'Set your strategy, then deploy. Watch the <strong>available</strong> counter.';
+  }
+
+  function counts() {
+    return {
+      avail:  pods.filter(function (p) { return p.state === 'ready'; }).length,
+      total:  pods.filter(function (p) { return p.state !== 'gone'; }).length,
+      old:    pods.filter(function (p) { return p.ver === 'v1' && p.state !== 'gone'; }).length,
+      new_:   pods.filter(function (p) { return p.ver === 'v2' && p.state !== 'gone'; }).length,
+      newReady: pods.filter(function (p) { return p.ver === 'v2' && p.state === 'ready'; }).length
+    };
+  }
+
+  function render() {
+    var c = cfg(), n = counts();
+    var box = document.getElementById('pods');
+    box.innerHTML = '';
+
+    pods.filter(function (p) { return p.state !== 'gone'; }).forEach(function (p) {
+      var d = document.createElement('div');
+      var cls = 'pod ' + p.ver;
+      if (p.state === 'starting')    cls += ' starting';
+      if (p.state === 'terminating') cls += ' terminating';
+      if (p.state === 'broken')      cls += ' broken';
+      d.className = cls;
+      d.innerHTML = '<b>' + p.ver + '</b>' +
+        (p.state === 'ready'       ? 'Running<br>1/1' :
+         p.state === 'starting'    ? 'Creating<br>0/1' :
+         p.state === 'terminating' ? 'Terminating' :
+                                     'ImagePull<br>BackOff');
+      box.appendChild(d);
+    });
+
+    var am = document.getElementById('m-avail');
+    am.querySelector('b').textContent = n.avail;
+    am.className = 'meter ' + (n.avail < c.replicas ? 'bad' : 'ok');
+    document.getElementById('m-total').textContent = n.total;
+    document.getElementById('m-old').textContent = n.old;
+    document.getElementById('m-new').textContent = n.new_;
+    document.getElementById('wantlbl').textContent = 'desired: ' + c.replicas;
+  }
+
+  /* one reconcile step of the Deployment controller */
+  function step() {
+    tick++;
+    var c = cfg(), n = counts();
+
+    // 1. advance pod states
+    pods.forEach(function (p) {
+      if (p.state === 'starting') {
+        p.age++;
+        if (p.age >= 2) p.state = (p.ver === 'v2' && broken) ? 'broken' : 'ready';
+      } else if (p.state === 'terminating') {
+        p.age++;
+        if (p.age >= 2) p.state = 'gone';
+      }
+    });
+
+    n = counts();
+
+    // 2. done?
+    if (n.old === 0 && n.newReady >= c.replicas) {
+      log('deployment "web" successfully rolled out', 'ok');
+      document.getElementById('foot').innerHTML =
+        '<strong style="color:var(--green)">Rollout complete.</strong> Available never dropped below ' +
+        c.replicas + '. The old ReplicaSet is kept at 0 replicas, which is why rollback is instant.';
+      stop(); render(); return;
+    }
+
+    // 3. stalled?
+    if (tick > 22) {
+      log('error: timed out waiting for the condition — ProgressDeadlineExceeded', 'er');
+      document.getElementById('foot').innerHTML =
+        '<strong style="color:var(--red)">Rollout stalled.</strong> ' +
+        n.old + ' old pod' + (n.old === 1 ? '' : 's') + ' still serving traffic. ' +
+        (c.unavail === 0
+          ? 'Because maxUnavailable is 0%, Kubernetes refused to remove healthy pods for broken ones. ' +
+            '<strong>Your site is up.</strong> Run <code>kubectl rollout undo</code>.'
+          : 'With maxUnavailable at ' + document.getElementById('unavail').value + '%, capacity dropped to ' +
+            n.avail + ' while the new pods failed. <strong>That is a real availability dip.</strong>');
+      stop(); render(); return;
+    }
+
+    // 4. can we surge?
+    var maxTotal = c.replicas + c.surge;
+    if (n.total < maxTotal && n.new_ < c.replicas) {
+      pods.push(mk('v2'));
+      log('created pod web-v2-' + seq + ' (surge: total ' + (n.total + 1) + '/' + maxTotal + ')', 'in');
+      render(); return;
+    }
+
+    // 5. can we remove an old pod?
+    var minAvail = c.replicas - c.unavail;
+    var oldReady = pods.filter(function (p) { return p.ver === 'v1' && p.state === 'ready'; });
+    if (oldReady.length && n.avail - 1 >= minAvail) {
+      var victim = oldReady[0];
+      victim.state = 'terminating'; victim.age = 0;
+      log('terminating pod web-v1-' + victim.id + ' (available would be ' + (n.avail - 1) + ', min ' + minAvail + ')', 'wn');
+      render(); return;
+    }
+
+    // 6. blocked
+    if (n.total >= maxTotal && n.avail - 1 < minAvail) {
+      if (tick % 4 === 0) {
+        log('waiting: cannot surge (total ' + n.total + '/' + maxTotal + ') and cannot remove ' +
+            '(available ' + n.avail + ', min ' + minAvail + ')', 'wn');
+      }
+    }
+    render();
+  }
+
+  function start(isBroken) {
+    stop();
+    broken = isBroken;
+    tick = 0;
+    // remove any leftover v2 pods
+    pods = pods.filter(function (p) { return p.ver === 'v1' && p.state !== 'gone'; });
+    pods.forEach(function (p) { p.state = 'ready'; });
+
+    var c = cfg();
+    if (c.surge === 0 && c.unavail === 0) {
+      log('cannot proceed: maxSurge and maxUnavailable are both 0 — no step is legal', 'er');
+      document.getElementById('foot').innerHTML =
+        '<strong style="color:var(--red)">Deadlock.</strong> Kubernetes may not add a pod (surge 0) and may ' +
+        'not remove one (unavailable 0). The rollout can never progress. At least one must be non-zero.';
+      render(); return;
+    }
+
+    log('kubectl set image deployment/web web=nginx:' + (isBroken ? 'does-not-exist' : '1.27'), 'in');
+    log('strategy: maxSurge=' + document.getElementById('surge').value + '% maxUnavailable=' +
+        document.getElementById('unavail').value + '%');
+    running = true;
+    loop();
+  }
+
+  function loop() {
+    if (!running) return;
+    step();
+    if (running) timer = setTimeout(loop, +document.getElementById('speed').value);
+  }
+  function stop() { running = false; clearTimeout(timer); }
+
+  document.getElementById('deploy').addEventListener('click', function () { start(false); });
+  document.getElementById('deploybad').addEventListener('click', function () { start(true); });
+  document.getElementById('resetb').addEventListener('click', reset);
+  document.getElementById('replicas').addEventListener('change', reset);
+
+  document.getElementById('undo').addEventListener('click', function () {
+    stop();
+    var c = cfg();
+    pods = pods.filter(function (p) { return p.ver === 'v1' && p.state !== 'gone'; });
+    while (pods.length < c.replicas) pods.push(mk('v1', 'ready'));
+    pods.forEach(function (p) { p.state = 'ready'; });
+    log('kubectl rollout undo deployment/web', 'in');
+    log('rolled back to revision 1 — instant, because the old ReplicaSet was kept at 0 replicas', 'ok');
+    document.getElementById('foot').innerHTML =
+      '<strong style="color:var(--green)">Rolled back.</strong> No image pull, no rebuild — Kubernetes just ' +
+      'scaled the previous ReplicaSet back up. This is why <code>revisionHistoryLimit</code> should never be 0.';
+    render();
+  });
+
+  reset();
+  mountFooter();
+})();
+</script>
+</body>
+</html>

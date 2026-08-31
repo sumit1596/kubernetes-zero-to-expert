@@ -1,0 +1,39 @@
+# HorizontalPodAutoscaler with explicit scaling behaviour.
+# REQUIRES metrics-server AND a CPU request on the target pods - without a
+# request, utilisation is undefined and TARGETS shows <unknown> forever.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: web
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: web
+  minReplicas: 3               # 3 is the minimum for real HA, not 2
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70    # a % OF THE REQUEST, not of the node
+    # Memory is a poor autoscaling signal for most apps: adding replicas does
+    # not shrink a JVM heap or a warm cache, so you scale to max and never
+    # come back down. Included here only as a ceiling alarm.
+    # - type: Resource
+    #   resource:
+    #     name: memory
+    #     target: {type: Utilization, averageUtilization: 85}
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0     # react to load immediately
+      policies:
+        - {type: Percent, value: 100, periodSeconds: 15}   # may double
+        - {type: Pods,    value: 4,   periodSeconds: 15}
+      selectPolicy: Max
+    scaleDown:
+      stabilizationWindowSeconds: 300   # 5 min of sustained low load first
+      policies:
+        - {type: Percent, value: 50, periodSeconds: 60}

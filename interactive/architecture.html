@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cluster Simulator · Kubernetes: Zero to Expert</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>&#9096;</text></svg>">
+<link rel="stylesheet" href="../assets/css/style.css?v=a8746339">
+<style>
+  .stage { position: relative; }
+  .cluster-svg { width: 100%; height: auto; display: block; }
+
+  .box { transition: opacity .3s, filter .3s; }
+  .box.dim   { opacity: .3; }
+  .box.hot   { filter: drop-shadow(0 0 10px var(--accent)); }
+
+  .boxrect { fill: var(--bg-elev); stroke: var(--border-strong); stroke-width: 1.6; rx: 9; }
+  .box.hot .boxrect { stroke: var(--accent); stroke-width: 2.4; fill: var(--accent-soft); }
+  .box.done .boxrect { stroke: var(--green); }
+
+  .boxlabel { font: 700 11.5px var(--font); fill: var(--text); }
+  .boxsub   { font: 500 9.5px var(--font); fill: var(--text-faint); }
+
+  .zone      { fill: none; stroke: var(--border); stroke-width: 1.4; stroke-dasharray: 5 4; rx: 13; }
+  .zonelabel { font: 700 10px var(--font); fill: var(--text-faint); letter-spacing: .1em; }
+
+  .wire { stroke: var(--border-strong); stroke-width: 1.6; fill: none; }
+  .wire.active { stroke: var(--accent); stroke-width: 2.6; }
+
+  .packet { fill: var(--accent); }
+  .packet.err { fill: var(--red); }
+
+  .podshape { fill: var(--bg-sunken); stroke: var(--border-strong); stroke-width: 1.4; rx: 5; }
+  .podshape.live { fill: var(--green-soft); stroke: var(--green); }
+
+  .steplist { list-style: none; padding: 0; margin: 0; font-size: 13.2px; max-height: 340px; overflow-y: auto; }
+  .steplist li {
+    padding: 8px 11px; border-left: 3px solid transparent; border-radius: 0 7px 7px 0;
+    color: var(--text-faint); line-height: 1.45; transition: all .2s;
+  }
+  .steplist li.done { color: var(--text-muted); border-left-color: var(--green); }
+  .steplist li.now  { color: var(--text); border-left-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+  .steplist li b { display: block; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-faint); margin-bottom: 2px; }
+  .steplist li.now b { color: var(--accent); }
+
+  .splitpane { display: grid; gap: 18px; grid-template-columns: 1fr; }
+  @media (min-width: 900px) { .splitpane { grid-template-columns: 1.45fr 1fr; } }
+</style>
+</head>
+<body>
+
+<div class="layout" style="grid-template-columns:1fr">
+<article class="prose fade" style="max-width:1080px">
+
+  <div class="crumbs">
+    <a href="../index.html">Home</a> <span>/</span>
+    <a href="index.html">Playground</a> <span>/</span>
+    <span>Cluster Simulator</span>
+  </div>
+
+  <h1>What actually happens when you run <code>kubectl apply</code></h1>
+
+  <p class="muted">
+    Six independent control loops, none of which call each other. Step through it, or press play and watch.
+    This is Lessons <a href="../lesson.html?id=04-architecture">4</a> and
+    <a href="../lesson.html?id=05-control-plane">5</a>, made visible.
+  </p>
+
+  <div class="demo">
+    <div class="demo-head">Cluster</div>
+    <div class="demo-body">
+
+      <div class="controls">
+        <button class="ctl" id="play" type="button">▶ Play</button>
+        <button class="ctl sec" id="step" type="button">Step →</button>
+        <button class="ctl sec" id="back" type="button">← Back</button>
+        <button class="ctl sec" id="reset" type="button">Reset</button>
+        <span class="field">
+          Speed
+          <input type="range" id="speed" min="400" max="2600" value="1400" step="200">
+        </span>
+        <span class="field">
+          <label><input type="checkbox" id="failmode"> Simulate an RBAC denial</label>
+        </span>
+      </div>
+
+      <div class="splitpane">
+        <div class="stage">
+          <svg class="cluster-svg" viewBox="0 0 620 470" role="img"
+               aria-label="Diagram of a Kubernetes cluster showing the control plane and worker nodes">
+
+            <!-- ============ control plane zone ============ -->
+            <rect class="zone" x="14" y="14" width="592" height="196"></rect>
+            <text class="zonelabel" x="28" y="34">CONTROL PLANE</text>
+
+            <!-- kubectl -->
+            <g class="box" id="b-kubectl" transform="translate(24,52)">
+              <rect class="boxrect" width="104" height="46"></rect>
+              <text class="boxlabel" x="52" y="21" text-anchor="middle">kubectl</text>
+              <text class="boxsub"   x="52" y="35" text-anchor="middle">you</text>
+            </g>
+
+            <!-- api server -->
+            <g class="box" id="b-api" transform="translate(172,44)">
+              <rect class="boxrect" width="132" height="62"></rect>
+              <text class="boxlabel" x="66" y="24" text-anchor="middle">kube-apiserver</text>
+              <text class="boxsub"   x="66" y="39" text-anchor="middle">authn · authz · admission</text>
+              <text class="boxsub"   x="66" y="51" text-anchor="middle">the only writer</text>
+            </g>
+
+            <!-- etcd -->
+            <g class="box" id="b-etcd" transform="translate(348,44)">
+              <rect class="boxrect" width="104" height="62"></rect>
+              <text class="boxlabel" x="52" y="26" text-anchor="middle">etcd</text>
+              <text class="boxsub"   x="52" y="41" text-anchor="middle">desired state</text>
+            </g>
+
+            <!-- deployment controller -->
+            <g class="box" id="b-depctl" transform="translate(24,132)">
+              <rect class="boxrect" width="124" height="52"></rect>
+              <text class="boxlabel" x="62" y="22" text-anchor="middle">Deployment</text>
+              <text class="boxsub"   x="62" y="36" text-anchor="middle">controller</text>
+            </g>
+
+            <!-- replicaset controller -->
+            <g class="box" id="b-rsctl" transform="translate(168,132)">
+              <rect class="boxrect" width="124" height="52"></rect>
+              <text class="boxlabel" x="62" y="22" text-anchor="middle">ReplicaSet</text>
+              <text class="boxsub"   x="62" y="36" text-anchor="middle">controller</text>
+            </g>
+
+            <!-- scheduler -->
+            <g class="box" id="b-sched" transform="translate(312,132)">
+              <rect class="boxrect" width="124" height="52"></rect>
+              <text class="boxlabel" x="62" y="22" text-anchor="middle">kube-scheduler</text>
+              <text class="boxsub"   x="62" y="36" text-anchor="middle">filter · score · bind</text>
+            </g>
+
+            <!-- endpoint controller -->
+            <g class="box" id="b-epctl" transform="translate(456,132)">
+              <rect class="boxrect" width="132" height="52"></rect>
+              <text class="boxlabel" x="66" y="22" text-anchor="middle">EndpointSlice</text>
+              <text class="boxsub"   x="66" y="36" text-anchor="middle">controller</text>
+            </g>
+
+            <!-- ============ worker nodes ============ -->
+            <rect class="zone" x="14" y="238" width="592" height="216"></rect>
+            <text class="zonelabel" x="28" y="258">WORKER NODES</text>
+
+            <!-- node 1 -->
+            <g class="box" id="b-node1" transform="translate(30,272)">
+              <rect class="boxrect" width="172" height="164"></rect>
+              <text class="boxlabel" x="86" y="22" text-anchor="middle">node-1</text>
+            </g>
+            <g class="box" id="b-kubelet1" transform="translate(44,304)">
+              <rect class="boxrect" width="144" height="34"></rect>
+              <text class="boxlabel" x="72" y="22" text-anchor="middle">kubelet</text>
+            </g>
+            <g class="box" id="b-proxy1" transform="translate(44,346)">
+              <rect class="boxrect" width="144" height="30"></rect>
+              <text class="boxsub" x="72" y="20" text-anchor="middle" style="font-size:10.5px;font-weight:700">kube-proxy</text>
+            </g>
+            <g id="pods1" transform="translate(44,386)"></g>
+
+            <!-- node 2 -->
+            <g class="box" id="b-node2" transform="translate(224,272)">
+              <rect class="boxrect" width="172" height="164"></rect>
+              <text class="boxlabel" x="86" y="22" text-anchor="middle">node-2</text>
+            </g>
+            <g class="box" id="b-kubelet2" transform="translate(238,304)">
+              <rect class="boxrect" width="144" height="34"></rect>
+              <text class="boxlabel" x="72" y="22" text-anchor="middle">kubelet</text>
+            </g>
+            <g class="box" id="b-proxy2" transform="translate(238,346)">
+              <rect class="boxsub boxrect" width="144" height="30"></rect>
+              <text class="boxsub" x="72" y="20" text-anchor="middle" style="font-size:10.5px;font-weight:700">kube-proxy</text>
+            </g>
+            <g id="pods2" transform="translate(238,386)"></g>
+
+            <!-- node 3 -->
+            <g class="box" id="b-node3" transform="translate(418,272)">
+              <rect class="boxrect" width="172" height="164"></rect>
+              <text class="boxlabel" x="86" y="22" text-anchor="middle">node-3</text>
+            </g>
+            <g class="box" id="b-kubelet3" transform="translate(432,304)">
+              <rect class="boxrect" width="144" height="34"></rect>
+              <text class="boxlabel" x="72" y="22" text-anchor="middle">kubelet</text>
+            </g>
+            <g class="box" id="b-proxy3" transform="translate(432,346)">
+              <rect class="boxrect" width="144" height="30"></rect>
+              <text class="boxsub" x="72" y="20" text-anchor="middle" style="font-size:10.5px;font-weight:700">kube-proxy</text>
+            </g>
+            <g id="pods3" transform="translate(432,386)"></g>
+
+            <!-- wires -->
+            <path class="wire" id="w-kubectl-api" d="M128 75 H172"></path>
+            <path class="wire" id="w-api-etcd"    d="M304 75 H348"></path>
+            <path class="wire" id="w-api-depctl"  d="M200 106 V120 H86 V132"></path>
+            <path class="wire" id="w-api-rsctl"   d="M226 106 V132"></path>
+            <path class="wire" id="w-api-sched"   d="M262 106 V120 H374 V132"></path>
+            <path class="wire" id="w-api-epctl"   d="M280 106 V116 H522 V132"></path>
+            <path class="wire" id="w-api-kubelet" d="M238 106 V226 H310 V304"></path>
+            <path class="wire" id="w-api-proxy"   d="M522 184 V232 H116 V346"></path>
+
+            <!-- moving packet -->
+            <circle class="packet" id="packet" r="5.5" cx="-20" cy="-20" style="opacity:0"></circle>
+          </svg>
+        </div>
+
+        <div>
+          <h4 style="margin:0 0 10px;font-size:11px;letter-spacing:.11em;text-transform:uppercase;color:var(--text-faint)">
+            Steps
+          </h4>
+          <ol class="steplist" id="steps"></ol>
+        </div>
+      </div>
+    </div>
+    <div class="demo-foot" id="caption">
+      Press <strong>Play</strong>, or <strong>Step</strong> through one stage at a time.
+    </div>
+  </div>
+
+  <h2>What to notice</h2>
+
+  <ul>
+    <li><strong>Every arrow touches the API server.</strong> The scheduler never calls the kubelet.
+        The Deployment controller never calls the scheduler. They only read from and write to one place.</li>
+    <li><strong>The object exists before anything runs.</strong> Step 5 writes a row to etcd and returns
+        <code>created</code> to your terminal. No container exists yet.</li>
+    <li><strong>Each controller only closes one gap.</strong> "There should be a ReplicaSet and there is not."
+        "There should be 3 pods and there are 0." "This pod has no node."</li>
+    <li><strong>Nobody orchestrates the orchestration.</strong> There is no master script. Six loops each
+        watching for their own kind of gap produce the whole behaviour.</li>
+  </ul>
+
+  <div class="alert alert-tip">
+    <div class="alert-title"><span aria-hidden="true">&#128161;</span>TIP</div>
+    <p>Tick <strong>Simulate an RBAC denial</strong> and step through again. The request dies at step 3 and
+      nothing downstream ever hears about it — which is exactly why a <code>403 Forbidden</code> produces
+      no events, no pods, and no clue anywhere except your terminal.</p>
+  </div>
+
+  <div class="pagenav">
+    <a href="index.html"><span class="dir">&larr; Back</span><span class="ttl">All simulators</span></a>
+    <a class="next" href="../lesson.html?id=05-control-plane"><span class="dir">Read the lesson &rarr;</span><span class="ttl">Control Plane Deep Dive</span></a>
+  </div>
+
+  <a class="backhome" href="../index.html">&#8962; Back to all lessons</a>
+</article>
+</div>
+
+<script src="../assets/js/app.js?v=87a32c5d"></script>
+<script>
+(function () {
+  mountTopbar('interactive');
+
+  var svg      = document.querySelector('.cluster-svg');
+  var packet   = document.getElementById('packet');
+  var caption  = document.getElementById('caption');
+  var stepsEl  = document.getElementById('steps');
+  var failCb   = document.getElementById('failmode');
+  var speedEl  = document.getElementById('speed');
+
+  var STEPS = [
+    { t: 'kubectl',        d: 'Reads deployment.yaml, converts it to JSON, finds the cluster and your credentials in ~/.kube/config, and POSTs to the API server.',
+      hot: ['b-kubectl'], wire: 'w-kubectl-api', from: 'b-kubectl', to: 'b-api' },
+
+    { t: 'Authentication', d: 'Who are you? Client certificate, bearer token, or cloud IAM identity. Failure here is 401 Unauthorized.',
+      hot: ['b-api'] },
+
+    { t: 'Authorization',  d: 'Are you allowed? RBAC checks whether this identity may create Deployments in this namespace. Failure is 403 Forbidden.',
+      hot: ['b-api'], canFail: true },
+
+    { t: 'Admission',      d: 'Mutating webhooks may edit the object (inject a sidecar, add labels). Validating webhooks may reject it on policy. Mutation runs first, so injected containers still get validated.',
+      hot: ['b-api'] },
+
+    { t: 'Persist',        d: 'Schema validation passes, the object is written to etcd, and the API server replies 201 Created. Your terminal prints "deployment.apps/web created". Nothing is running yet — this is just a row in a database.',
+      hot: ['b-api','b-etcd'], wire: 'w-api-etcd', from: 'b-api', to: 'b-etcd' },
+
+    { t: 'Deployment ctrl', d: 'Watching Deployments. Sees a new one wanting 3 replicas with no ReplicaSet, so it creates one — named with a hash of the pod template.',
+      hot: ['b-depctl'], wire: 'w-api-depctl', from: 'b-api', to: 'b-depctl' },
+
+    { t: 'ReplicaSet ctrl', d: 'Watching ReplicaSets. Sees one wanting 3 pods and finding 0, so it creates 3 Pod objects. Their spec.nodeName is empty — they are Pending.',
+      hot: ['b-rsctl'], wire: 'w-api-rsctl', from: 'b-api', to: 'b-rsctl', pods: 'pending' },
+
+    { t: 'Scheduler',      d: 'Watching for pods with no node. FILTERS out nodes that cannot work (not enough room, untolerated taints, selector mismatch), SCORES the survivors, then BINDS by writing spec.nodeName.',
+      hot: ['b-sched'], wire: 'w-api-sched', from: 'b-api', to: 'b-sched', pods: 'scheduled' },
+
+    { t: 'kubelet',        d: 'Each kubelet watches for pods assigned to ITS node. It creates the pause container, calls the CNI for an IP, pulls the image, runs init containers, then starts your containers.',
+      hot: ['b-kubelet1','b-kubelet2','b-kubelet3'], wire: 'w-api-kubelet', from: 'b-api', to: 'b-kubelet2', pods: 'starting' },
+
+    { t: 'Probes pass',    d: 'The kubelet runs the readiness probe. Once it passes, the kubelet PATCHes the pod status to Ready and reports it back to the API server.',
+      hot: ['b-kubelet1','b-kubelet2','b-kubelet3'], pods: 'ready' },
+
+    { t: 'EndpointSlice',  d: 'Watching Services and Pods. The pods are now Ready and match a Service selector, so their IPs are added to the EndpointSlice.',
+      hot: ['b-epctl'], wire: 'w-api-epctl', from: 'b-api', to: 'b-epctl' },
+
+    { t: 'kube-proxy',     d: 'Every node’s kube-proxy sees the EndpointSlice change and updates its iptables/IPVS rules. Traffic to the Service IP now reaches your pods. Your app is live.',
+      hot: ['b-proxy1','b-proxy2','b-proxy3'], wire: 'w-api-proxy', from: 'b-epctl', to: 'b-proxy1', done: true }
+  ];
+
+  var cur = -1, timer = null, playing = false;
+
+  /* ---- build the step list ---- */
+  STEPS.forEach(function (s, i) {
+    var li = document.createElement('li');
+    li.innerHTML = '<b>' + (i + 1) + ' · ' + escHtml(s.t) + '</b>' + escHtml(s.d);
+    li.addEventListener('click', function () { stop(); goTo(i); });
+    li.style.cursor = 'pointer';
+    stepsEl.appendChild(li);
+  });
+
+  /* ---- pods ---- */
+  function drawPods(state) {
+    // 3 pods: node-1 gets 1, node-2 gets 1, node-3 gets 1
+    var groups = ['pods1', 'pods2', 'pods3'];
+    groups.forEach(function (gid) {
+      var g = document.getElementById(gid);
+      g.innerHTML = '';
+      if (!state) return;
+      var r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      r.setAttribute('class', 'podshape' + (state === 'ready' ? ' live' : ''));
+      r.setAttribute('width', '144'); r.setAttribute('height', '30');
+      g.appendChild(r);
+
+      var t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      t.setAttribute('x', '72'); t.setAttribute('y', '19');
+      t.setAttribute('text-anchor', 'middle');
+      t.setAttribute('class', 'boxsub');
+      t.setAttribute('style', 'font-size:10px;font-weight:700');
+      t.textContent =
+        state === 'pending'   ? 'pod · Pending' :
+        state === 'scheduled' ? 'pod · assigned' :
+        state === 'starting'  ? 'pod · ContainerCreating' :
+                                'pod · Running 1/1';
+      t.style.fill = state === 'ready' ? 'var(--green)' : 'var(--text-faint)';
+      g.appendChild(t);
+    });
+    // pending/scheduled pods are not on a node yet visually — show them only from "scheduled"
+    if (state === 'pending') {
+      groups.forEach(function (gid) {
+        var t = document.getElementById(gid).querySelector('text');
+        if (t) t.textContent = 'pod · Pending (no node)';
+      });
+    }
+  }
+
+  /* ---- packet animation ---- */
+  function firePacket(fromId, toId, fail) {
+    var a = document.getElementById(fromId), b = document.getElementById(toId);
+    if (!a || !b) return;
+    var ab = a.getBBox(), bb = b.getBBox();
+    var am = a.getCTM(), bm = b.getCTM();
+    var x1 = am.e + ab.width / 2, y1 = am.f + ab.height / 2;
+    var x2 = bm.e + bb.width / 2, y2 = bm.f + bb.height / 2;
+
+    packet.classList.toggle('err', !!fail);
+    packet.style.opacity = '1';
+
+    var dur = Math.max(260, (+speedEl.value) * 0.45);
+    var t0 = null;
+    function frame(ts) {
+      if (!t0) t0 = ts;
+      var p = Math.min(1, (ts - t0) / dur);
+      var e = p < .5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      packet.setAttribute('cx', x1 + (x2 - x1) * e);
+      packet.setAttribute('cy', y1 + (y2 - y1) * e);
+      if (p < 1) requestAnimationFrame(frame);
+      else setTimeout(function () { packet.style.opacity = '0'; }, 180);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  /* ---- render a step ---- */
+  function goTo(i) {
+    cur = i;
+    var fail = failCb.checked;
+
+    // step list
+    Array.prototype.forEach.call(stepsEl.children, function (li, n) {
+      li.classList.toggle('now', n === i);
+      li.classList.toggle('done', n < i);
+      li.style.opacity = (fail && n > 2) ? '.35' : '1';
+    });
+
+    // reset boxes
+    svg.querySelectorAll('.box').forEach(function (b) { b.classList.remove('hot', 'dim', 'done'); });
+    svg.querySelectorAll('.wire').forEach(function (w) { w.classList.remove('active'); });
+
+    if (i < 0) { drawPods(null); caption.innerHTML = 'Press <strong>Play</strong>, or <strong>Step</strong> through one stage at a time.'; return; }
+
+    var s = STEPS[i];
+    var isFail = fail && s.canFail;
+
+    (s.hot || []).forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.classList.add('hot');
+    });
+    if (s.wire) { var w = document.getElementById(s.wire); if (w) w.classList.add('active'); }
+    if (s.from && s.to) firePacket(s.from, s.to, isFail);
+
+    // pods
+    var podState = null;
+    for (var k = 0; k <= i; k++) if (STEPS[k].pods) podState = STEPS[k].pods;
+    drawPods(fail ? null : podState);
+
+    if (isFail) {
+      caption.innerHTML = '<strong style="color:var(--red)">403 Forbidden</strong> — RBAC denied the request. ' +
+        'The object was never written to etcd, so no controller ever sees it. ' +
+        'No ReplicaSet, no pods, no events. The only evidence is in your terminal.';
+      // dim everything downstream
+      ['b-etcd','b-depctl','b-rsctl','b-sched','b-epctl','b-kubelet1','b-kubelet2','b-kubelet3','b-proxy1','b-proxy2','b-proxy3']
+        .forEach(function (id) { var e = document.getElementById(id); if (e) e.classList.add('dim'); });
+      stop();
+      return;
+    }
+
+    caption.innerHTML = '<strong>Step ' + (i + 1) + ' · ' + escHtml(s.t) + '</strong> — ' + escHtml(s.d);
+
+    if (s.done) {
+      ['b-kubelet1','b-kubelet2','b-kubelet3','b-proxy1','b-proxy2','b-proxy3'].forEach(function (id) {
+        var e = document.getElementById(id); if (e) e.classList.add('done');
+      });
+    }
+  }
+
+  /* ---- controls ---- */
+  function next() {
+    var fail = failCb.checked;
+    var last = fail ? 2 : STEPS.length - 1;
+    if (cur >= last) { stop(); return false; }
+    goTo(cur + 1);
+    return cur < last;
+  }
+  function prev() { if (cur > -1) goTo(cur - 1); }
+
+  function play() {
+    if (playing) { stop(); return; }
+    playing = true;
+    document.getElementById('play').textContent = '⏸ Pause';
+    if (cur >= STEPS.length - 1) goTo(-1);
+    tick();
+  }
+  function tick() {
+    if (!playing) return;
+    if (!next()) { stop(); return; }
+    timer = setTimeout(tick, +speedEl.value);
+  }
+  function stop() {
+    playing = false;
+    clearTimeout(timer);
+    document.getElementById('play').textContent = '▶ Play';
+  }
+
+  document.getElementById('play').addEventListener('click', play);
+  document.getElementById('step').addEventListener('click', function () { stop(); next(); });
+  document.getElementById('back').addEventListener('click', function () { stop(); prev(); });
+  document.getElementById('reset').addEventListener('click', function () { stop(); goTo(-1); });
+  failCb.addEventListener('change', function () { stop(); goTo(-1); });
+
+  goTo(-1);
+  mountFooter();
+})();
+</script>
+</body>
+</html>

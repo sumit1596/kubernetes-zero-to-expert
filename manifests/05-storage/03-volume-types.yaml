@@ -1,0 +1,53 @@
+# The ephemeral volume types, and when each is right.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: volume-types
+spec:
+  restartPolicy: Never
+  containers:
+    - name: app
+      image: busybox:1.36
+      command: ["sh", "-c", "df -h /scratch /fast /tmp; sleep 3600"]
+      securityContext:
+        readOnlyRootFilesystem: true   # requires writable paths mounted below
+      volumeMounts:
+        - {name: scratch, mountPath: /scratch}
+        - {name: fast,    mountPath: /fast}
+        - {name: tmp,     mountPath: /tmp}
+        - {name: combined, mountPath: /etc/combined, readOnly: true}
+  volumes:
+    # Disk-backed scratch. ALWAYS set sizeLimit, or a runaway write fills
+    # the node's disk and evicts other people's pods.
+    - name: scratch
+      emptyDir:
+        sizeLimit: 1Gi
+
+    # RAM-backed (tmpfs). Fast - but it COUNTS AGAINST YOUR MEMORY LIMIT,
+    # so writing 500Mi here in a 512Mi pod gets you OOMKilled.
+    - name: fast
+      emptyDir:
+        medium: Memory
+        sizeLimit: 128Mi
+
+    # The standard companion to readOnlyRootFilesystem.
+    - name: tmp
+      emptyDir:
+        sizeLimit: 100Mi
+
+    # projected: merge several sources into one directory.
+    - name: combined
+      projected:
+        defaultMode: 0444
+        sources:
+          - configMap:
+              name: app-config
+              items: [{key: LOG_LEVEL, path: log-level}]
+          - downwardAPI:
+              items:
+                - path: pod-name
+                  fieldRef: {fieldPath: metadata.name}
+          - serviceAccountToken:
+              path: token
+              expirationSeconds: 3600
+              audience: vault          # audience-bound: cannot be replayed

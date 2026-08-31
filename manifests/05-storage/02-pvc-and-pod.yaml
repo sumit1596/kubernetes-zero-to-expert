@@ -1,0 +1,38 @@
+# A PVC and a pod that uses it. Data survives pod deletion.
+#   kubectl apply -f 02-pvc-and-pod.yaml
+#   kubectl exec pvc-writer -- cat /data/log.txt
+#   kubectl delete pod pvc-writer && kubectl apply -f 02-pvc-and-pod.yaml
+#   kubectl exec pvc-writer -- cat /data/log.txt    # still there
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: demo-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce            # one NODE (not one pod) may mount read-write
+  resources:
+    requests:
+      storage: 1Gi
+  # storageClassName: gp3      # omit to use the cluster default
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pvc-writer
+spec:
+  restartPolicy: Never
+  containers:
+    - name: app
+      image: busybox:1.36
+      command: ["sh", "-c", "echo \"written at $(date)\" >> /data/log.txt; cat /data/log.txt; sleep 3600"]
+      volumeMounts:
+        - name: data
+          mountPath: /data
+          # Many databases (Postgres) refuse to init into a directory
+          # containing lost+found, so mount a SUBDIRECTORY:
+          # subPath: pgdata
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: demo-pvc

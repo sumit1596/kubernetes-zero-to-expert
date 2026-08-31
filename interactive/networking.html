@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Packet Journey · Kubernetes: Zero to Expert</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>&#9096;</text></svg>">
+<link rel="stylesheet" href="../assets/css/style.css?v=a8746339">
+<style>
+  .hopwrap { display: flex; flex-direction: column; gap: 0; }
+  .hop {
+    display: grid; grid-template-columns: 34px 1fr; gap: 12px; align-items: start;
+    padding: 12px 0; opacity: .38; transition: opacity .25s;
+  }
+  .hop.on   { opacity: 1; }
+  .hop.dead { opacity: .38; }
+  .hop .dot {
+    width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+    background: var(--bg-sunken); border: 1.5px solid var(--border);
+    font-size: 13px; font-weight: 800; font-family: var(--mono); color: var(--text-faint);
+    transition: all .25s;
+  }
+  .hop.on .dot   { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .hop.fail .dot { background: var(--red-soft);    border-color: var(--red);    color: var(--red); }
+  .hop.ok  .dot  { background: var(--green-soft);  border-color: var(--green);  color: var(--green); }
+
+  .hop h4 { margin: 0 0 3px; font-size: 14.5px; font-weight: 700; }
+  .hop p  { margin: 0; font-size: 13px; color: var(--text-muted); line-height: 1.5; }
+  .hop code { font-size: 12px; }
+  .hop .addr {
+    font-family: var(--mono); font-size: 11.5px; color: var(--text-faint);
+    margin-top: 5px; display: block;
+  }
+  .hop.fail h4 { color: var(--red); }
+
+  .rail { position: relative; }
+  .rail::before {
+    content: ''; position: absolute; left: 16px; top: 42px; bottom: 8px;
+    width: 2px; background: var(--border);
+  }
+  .hop:last-child { padding-bottom: 0; }
+
+  .brokenpick { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+  .brokenpick button {
+    text-align: left; padding: 10px 12px; border-radius: 9px; font-size: 13px;
+    border: 1.5px solid var(--border); background: var(--bg); color: var(--text); line-height: 1.4;
+  }
+  .brokenpick button:hover { border-color: var(--accent); }
+  .brokenpick button.sel { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 650; }
+</style>
+</head>
+<body>
+
+<div class="layout" style="grid-template-columns:1fr">
+<article class="prose fade" style="max-width:900px">
+
+  <div class="crumbs">
+    <a href="../index.html">Home</a> <span>/</span>
+    <a href="index.html">Playground</a> <span>/</span>
+    <span>Packet Journey</span>
+  </div>
+
+  <h1>How a request reaches your pod</h1>
+
+  <p class="muted">
+    Nine hops from a browser to your application. Break any one of them and see the exact error a user gets —
+    which is how you learn to read symptoms backwards to causes.
+    Lessons <a href="../lesson.html?id=11-services">11</a> and <a href="../lesson.html?id=14-ingress">14</a>.
+  </p>
+
+  <div class="demo">
+    <div class="demo-head">Break something</div>
+    <div class="demo-body">
+      <div class="brokenpick" id="picker"></div>
+      <div class="controls" style="margin-top:14px">
+        <button class="ctl" id="send" type="button">▶ Send request</button>
+        <button class="ctl sec" id="resetb" type="button">Everything healthy</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="demo">
+    <div class="demo-head">GET https://shop.example.com/checkout/submit</div>
+    <div class="demo-body">
+      <div class="hopwrap rail" id="hops"></div>
+    </div>
+    <div class="demo-foot" id="result">Press <strong>Send request</strong>.</div>
+  </div>
+
+  <h2>Reading errors backwards</h2>
+
+  <div class="tablewrap"><table>
+    <thead><tr><th>What the user sees</th><th>Where it broke</th><th>First command</th></tr></thead>
+    <tbody>
+      <tr><td><code>NXDOMAIN</code> / can't resolve</td><td>Public DNS</td><td><code>dig shop.example.com</code></td></tr>
+      <tr><td>Connection timeout</td><td>Load balancer or security group</td><td>Cloud console; check LB targets</td></tr>
+      <tr><td><code>404</code> from nginx</td><td>No Ingress rule matched the host/path</td><td><code>kubectl describe ingress</code></td></tr>
+      <tr><td><strong><code>503</code></strong></td><td><strong>Service has no endpoints</strong></td><td><code>kubectl get endpointslices</code></td></tr>
+      <tr><td><strong><code>502</code></strong></td><td><strong>Backend refused or reset</strong></td><td><code>kubectl logs</code> on the pod</td></tr>
+      <tr><td><code>413</code></td><td>Upload exceeded <code>proxy-body-size</code></td><td>Ingress annotations</td></tr>
+      <tr><td><code>504</code></td><td>Backend too slow</td><td><code>proxy-read-timeout</code>; app latency</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="alert alert-important">
+    <div class="alert-title"><span aria-hidden="true">&#10024;</span>IMPORTANT</div>
+    <p><strong>503 versus 502 is the single most useful distinction in Kubernetes networking.</strong>
+      503 means the ingress controller had <em>nowhere to send</em> the request — the Service's EndpointSlice
+      is empty, so the problem is in Kubernetes (a selector typo, or pods failing readiness).
+      502 means it <em>tried and failed</em> — a backend existed but refused, reset or crashed, so the problem
+      is in your application. That one fact halves your search space immediately.</p>
+  </div>
+
+  <div class="alert alert-tip">
+    <div class="alert-title"><span aria-hidden="true">&#128161;</span>TIP</div>
+    <p>To split "Service problem" from "application problem" in one command, curl the <strong>pod IP directly</strong>:</p>
+    <pre><code>kubectl run net --rm -it --image=nicolaka/netshoot --restart=Never -- bash
+curl -v http://10.244.1.12:8000     # the pod
+curl -v http://checkout:80          # the Service</code></pre>
+    <p>Pod works, Service does not → the Service is misconfigured. Both fail → the app is not listening.</p>
+  </div>
+
+  <div class="pagenav">
+    <a href="index.html"><span class="dir">&larr; Back</span><span class="ttl">All simulators</span></a>
+    <a class="next" href="../lesson.html?id=11-services"><span class="dir">Read the lesson &rarr;</span><span class="ttl">Services &amp; Cluster Networking</span></a>
+  </div>
+
+  <a class="backhome" href="../index.html">&#8962; Back to all lessons</a>
+</article>
+</div>
+
+<script src="../assets/js/app.js?v=87a32c5d"></script>
+<script>
+(function () {
+  mountTopbar('interactive');
+
+  var HOPS = [
+    { id:'dns',   n:'1', h:'Public DNS',
+      d:'The browser resolves <code>shop.example.com</code> to the load balancer\'s address.',
+      a:'shop.example.com → 52.66.14.203',
+      failMsg:'DNS lookup failed — NXDOMAIN. No A record, or the record points nowhere.',
+      userSees:'Server not found' },
+
+    { id:'lb',    n:'2', h:'Cloud load balancer',
+      d:'An AWS NLB/ALB (or GCP forwarding rule) accepts the connection and forwards to the ingress controller\'s NodePort on a healthy node.',
+      a:'52.66.14.203:443 → node:31443',
+      failMsg:'The load balancer has no healthy targets, or a security group blocks the port.',
+      userSees:'Connection timed out' },
+
+    { id:'ctrl',  n:'3', h:'Ingress controller (nginx pod)',
+      d:'Terminates TLS, then matches the request against its compiled Ingress rules by <strong>Host header</strong> and <strong>path</strong>.',
+      a:'Host: shop.example.com   path: /checkout/submit',
+      failMsg:'No Ingress rule matched this host and path. nginx returns its default backend.',
+      userSees:'404 Not Found (from nginx)' },
+
+    { id:'rewrite', n:'4', h:'Path rewrite',
+      d:'The annotation <code>rewrite-target: /$2</code> with path <code>/checkout(/|$)(.*)</code> strips the prefix, so the app receives the path it expects.',
+      a:'/checkout/submit → /submit',
+      failMsg:'No rewrite configured, so the app receives /checkout/submit and has no route for it.',
+      userSees:'404 Not Found (from your app)' },
+
+    { id:'svc',   n:'5', h:'Service lookup',
+      d:'nginx resolves the backend Service and reads its <strong>EndpointSlice</strong> — the live list of ready pod IPs.',
+      a:'Service checkout → EndpointSlice',
+      failMsg:'The EndpointSlice is EMPTY. Either the Service selector matches no pods, or the pods are running but not Ready.',
+      userSees:'503 Service Temporarily Unavailable' },
+
+    { id:'pick',  n:'6', h:'Pick an endpoint',
+      d:'One ready pod IP is chosen. nginx load-balances across endpoints itself; for a ClusterIP Service, kube-proxy would DNAT at the kernel level instead.',
+      a:'chose 10.244.2.7:8000  (of 3 ready)',
+      failMsg:'',
+      userSees:'' },
+
+    { id:'cni',   n:'7', h:'Pod network (CNI)',
+      d:'The packet crosses the cluster network to the pod\'s IP — routed by Calico, Cilium, or the cloud CNI. NetworkPolicies are evaluated here.',
+      a:'10.244.2.7 · node-2',
+      failMsg:'A NetworkPolicy dropped the packet — the ingress-nginx namespace is not in an allow rule.',
+      userSees:'504 Gateway Time-out (packets silently dropped)' },
+
+    { id:'bind',  n:'8', h:'Container listening',
+      d:'The pod\'s container must actually be listening on <code>targetPort</code>, bound to <code>0.0.0.0</code> — not <code>127.0.0.1</code>.',
+      a:'0.0.0.0:8000  LISTEN',
+      failMsg:'Connection refused. Either the app binds 127.0.0.1 (unreachable outside the container) or targetPort is wrong.',
+      userSees:'502 Bad Gateway' },
+
+    { id:'app',   n:'9', h:'Your application',
+      d:'The request is handled and a response travels back along the same path. Kubernetes networking is stateful, so no return rules are needed.',
+      a:'200 OK · 41ms',
+      failMsg:'The application returned a 500, or crashed mid-request.',
+      userSees:'502 Bad Gateway' }
+  ];
+
+  var broken = null;
+
+  /* ---- picker ---- */
+  var picker = document.getElementById('picker');
+  HOPS.filter(function (h) { return h.failMsg; }).forEach(function (h) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.id = h.id;
+    b.innerHTML = '<strong>' + escHtml(h.h) + '</strong><br>' +
+                  '<span style="font-size:11.5px;color:var(--text-faint)">' + escHtml(h.userSees) + '</span>';
+    b.addEventListener('click', function () {
+      broken = (broken === h.id) ? null : h.id;
+      paintPicker();
+      send();
+    });
+    picker.appendChild(b);
+  });
+  function paintPicker() {
+    picker.querySelectorAll('button').forEach(function (b) {
+      b.classList.toggle('sel', b.dataset.id === broken);
+    });
+  }
+
+  /* ---- render hops ---- */
+  function render(upto, failedAt) {
+    var box = document.getElementById('hops');
+    box.innerHTML = '';
+    HOPS.forEach(function (h, i) {
+      var el = document.createElement('div');
+      var cls = 'hop';
+      if (failedAt !== null && i > failedAt) cls += ' dead';
+      else if (i === failedAt) cls += ' on fail';
+      else if (i <= upto) cls += ' on ' + (i === upto && failedAt === null ? 'ok' : 'ok');
+      el.className = cls;
+      el.innerHTML =
+        '<div class="dot">' + (i === failedAt ? '&#10007;' : h.n) + '</div>' +
+        '<div>' +
+          '<h4>' + escHtml(h.h) + '</h4>' +
+          '<p>' + (i === failedAt ? '<strong>' + h.failMsg + '</strong>' : h.d) + '</p>' +
+          (i === failedAt ? '' : '<span class="addr">' + escHtml(h.a) + '</span>') +
+        '</div>';
+      box.appendChild(el);
+    });
+  }
+
+  /* ---- send ---- */
+  function send() {
+    var failedAt = broken === null ? null : HOPS.findIndex(function (h) { return h.id === broken; });
+    var target = failedAt === null ? HOPS.length - 1 : failedAt;
+    var i = -1;
+    var res = document.getElementById('result');
+    res.innerHTML = 'sending…';
+
+    (function stepFn() {
+      i++;
+      render(Math.min(i, target), i >= target ? failedAt : null);
+      if (i < target) { setTimeout(stepFn, 220); return; }
+
+      if (failedAt === null) {
+        res.innerHTML = '<strong style="color:var(--green)">200 OK</strong> — the request reached your ' +
+          'application and the response travelled back. Nine hops, about 40 milliseconds.';
+      } else {
+        var h = HOPS[failedAt];
+        res.innerHTML =
+          '<strong style="color:var(--red)">' + escHtml(h.userSees) + '</strong> — ' + h.failMsg +
+          '<br><span class="muted">Broke at hop ' + h.n + ': ' + escHtml(h.h) + '. ' +
+          'Everything after it never even saw the request.</span>';
+      }
+    })();
+  }
+
+  document.getElementById('send').addEventListener('click', send);
+  document.getElementById('resetb').addEventListener('click', function () {
+    broken = null; paintPicker(); send();
+  });
+
+  render(-1, null);
+  mountFooter();
+})();
+</script>
+</body>
+</html>

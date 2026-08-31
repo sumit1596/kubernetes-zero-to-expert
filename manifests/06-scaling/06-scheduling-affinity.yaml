@@ -1,0 +1,59 @@
+# Node pools, spot instances, and spreading - all in one pod spec.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scheduled-app
+spec:
+  replicas: 6
+  selector: {matchLabels: {app: scheduled-app}}
+  template:
+    metadata: {labels: {app: scheduled-app}}
+    spec:
+      # A dedicated node pool needs ALL THREE: the nodes are tainted, the pod
+      # tolerates the taint, AND affinity directs it there. A toleration alone
+      # only makes the pod ELIGIBLE - it does not attract it.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:                 # terms are OR'd
+              - matchExpressions:              # expressions within one are AND'd
+                  - key: node-pool
+                    operator: In
+                    values: [general]
+          preferredDuringSchedulingIgnoredDuringExecution:
+            # A 70/30 spot/on-demand split expressed as weights.
+            - weight: 70
+              preference:
+                matchExpressions:
+                  - {key: eks.amazonaws.com/capacityType, operator: In, values: [SPOT]}
+            - weight: 30
+              preference:
+                matchExpressions:
+                  - {key: eks.amazonaws.com/capacityType, operator: In, values: [ON_DEMAND]}
+
+      tolerations:
+        - key: node-pool
+          operator: Equal
+          value: general
+          effect: NoSchedule
+
+      # Spread, the modern way. Hard across ZONES (an AZ outage must not take
+      # you down), soft across HOSTS (nice to have, never block a deploy).
+      # Prefer this over hard pod anti-affinity, which caps replicas at the
+      # node count and is far more expensive for the scheduler.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector: {matchLabels: {app: scheduled-app}}
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector: {matchLabels: {app: scheduled-app}}
+
+      containers:
+        - name: app
+          image: nginx:1.27
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits:   {memory: 256Mi}

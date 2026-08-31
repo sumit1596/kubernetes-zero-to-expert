@@ -1,0 +1,26 @@
+# Path rewriting: the Ingress exposes /checkout but the app expects /.
+# The (/|$) alternation is what makes BOTH /checkout and /checkout/ work.
+#
+#   /checkout          -> group 2 = ""       -> /
+#   /checkout/         -> group 2 = ""       -> /
+#   /checkout/submit   -> group 2 = "submit" -> /submit
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: checkout-rewrite
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: api.example.com
+      http:
+        paths:
+          - path: /checkout(/|$)(.*)
+            # regex capture groups are an ImplementationSpecific feature.
+            # ingress-nginx tolerates Prefix here, but other controllers do not.
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: checkout
+                port: {number: 80}

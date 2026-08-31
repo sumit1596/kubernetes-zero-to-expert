@@ -1,0 +1,75 @@
+# Least-privilege RBAC for three realistic roles.
+# Verify with:  kubectl auth can-i --list -n prod --as=system:serviceaccount:prod:checkout
+---
+# 1. An application that reads ONE ConfigMap and nothing else.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: checkout
+  namespace: prod
+automountServiceAccountToken: false   # most apps never call the API at all
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: prod
+  name: checkout-app
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "watch"]
+    resourceNames: ["checkout-config"]   # THIS one object only.
+    # NOTE: resourceNames does NOT work with list/watch on collections -
+    # `list` is inherently a collection operation.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  namespace: prod
+  name: checkout-app
+subjects:
+  - kind: ServiceAccount
+    name: checkout
+    namespace: prod
+roleRef:
+  kind: Role
+  name: checkout-app
+  apiGroup: rbac.authorization.k8s.io
+---
+# 2. A CI pipeline that may ONLY update Deployments and read status.
+#    No create, no delete, no secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: prod
+  name: ci-deployer
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["get", "list", "patch", "update"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/status"]
+    verbs: ["get"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "create", "delete"]   # migrations
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "events"]    # pods/log is a SUBRESOURCE -
+    verbs: ["get", "list"]                       # `get pods` alone does not grant it
+---
+# 3. A developer with `edit` in ONE namespace, using the built-in ClusterRole.
+#    This is the standard multi-tenant pattern: define permissions once
+#    cluster-wide, then bind them per namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  namespace: prod
+  name: devs-edit
+subjects:
+  - kind: Group
+    name: team-payments
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: ClusterRole             # a CLUSTER role, bound with a namespaced binding
+  name: edit
+  apiGroup: rbac.authorization.k8s.io

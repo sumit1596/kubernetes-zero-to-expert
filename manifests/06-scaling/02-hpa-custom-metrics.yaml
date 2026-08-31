@@ -1,0 +1,49 @@
+# Scaling on the metric that CAUSES load (request rate) rather than the one
+# that RESULTS from it (CPU). Requires prometheus-adapter or similar.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: checkout
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: checkout}
+  minReplicas: 3
+  maxReplicas: 30
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 70}
+
+    # A per-pod metric, averaged across pods
+    - type: Pods
+      pods:
+        metric: {name: http_requests_per_second}
+        target:
+          type: AverageValue
+          averageValue: "100"          # 100 rps per pod
+
+    # A metric ABOUT one object - here, the ingress serving this service
+    - type: Object
+      object:
+        metric: {name: nginx_ingress_controller_requests_rate}
+        describedObject:
+          apiVersion: networking.k8s.io/v1
+          kind: Ingress
+          name: ingress-checkout
+        target:
+          type: AverageValue
+          averageValue: "200"
+
+    # A metric from OUTSIDE the cluster (SQS depth, Kafka lag, ...)
+    - type: External
+      external:
+        metric:
+          name: sqs_queue_length
+          selector:
+            matchLabels: {queue: orders}
+        target:
+          type: AverageValue
+          averageValue: "30"
+  behavior:
+    scaleUp:   {stabilizationWindowSeconds: 0}
+    scaleDown: {stabilizationWindowSeconds: 300}

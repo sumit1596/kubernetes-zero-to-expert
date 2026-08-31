@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Debugging Trainer · Kubernetes: Zero to Expert</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>&#9096;</text></svg>">
+<link rel="stylesheet" href="../assets/css/style.css?v=a8746339">
+<style>
+  .term {
+    font-family: var(--mono); font-size: 12.6px; line-height: 1.62;
+    background: var(--bg-sunken); border: 1px solid var(--border);
+    border-radius: var(--radius-sm); padding: 14px 16px;
+    white-space: pre-wrap; overflow-x: auto; margin: 0 0 14px;
+    max-height: 340px; overflow-y: auto;
+  }
+  .term .cmd { color: var(--accent); font-weight: 700; }
+  .term .warn { color: var(--amber); }
+  .term .err { color: var(--red); }
+  .term .ok { color: var(--green); }
+  .term .dim { color: var(--text-faint); }
+
+  .cmdbar { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 14px; }
+  .cmdbtn {
+    font-family: var(--mono); font-size: 11.5px; padding: 6px 11px; border-radius: 7px;
+    border: 1px solid var(--border-strong); background: var(--bg-elev); color: var(--text-muted);
+  }
+  .cmdbtn:hover { border-color: var(--accent); color: var(--accent); }
+  .cmdbtn.used { opacity: .5; }
+
+  .scoreline { display: flex; gap: 18px; flex-wrap: wrap; align-items: baseline; margin-bottom: 12px; }
+  .scoreline b { font-size: 20px; font-weight: 800; font-family: var(--mono); }
+</style>
+</head>
+<body>
+
+<div class="layout" style="grid-template-columns:1fr">
+<article class="prose fade" style="max-width:940px">
+
+  <div class="crumbs">
+    <a href="../index.html">Home</a> <span>/</span>
+    <a href="index.html">Playground</a> <span>/</span>
+    <span>Debugging Trainer</span>
+  </div>
+
+  <h1>Diagnose the broken pod</h1>
+
+  <p class="muted">
+    Ten real failures. Run commands, read the output, and name the cause — exactly as you would on a real
+    cluster at 3am. This is <a href="../lesson.html?id=37-troubleshooting">Lesson 37</a>, as practice.
+  </p>
+
+  <div class="demo">
+    <div class="demo-head">Case <span id="caseno" style="margin-left:auto"></span></div>
+    <div class="demo-body">
+
+      <div class="scoreline">
+        <span><b id="score">0</b> <span class="muted">/ <span id="total">10</span> solved</span></span>
+        <span class="muted">Commands run: <b id="cmds" style="font-size:15px">0</b></span>
+      </div>
+
+      <p id="brief" style="font-size:15px;margin-bottom:14px"></p>
+
+      <div class="cmdbar" id="cmdbar"></div>
+
+      <div class="term" id="term"></div>
+
+      <div class="quiz" style="padding:0;border:0;background:none">
+        <div class="q">What is the cause?</div>
+        <div class="opts" id="opts"></div>
+        <div class="explain" id="explain" style="display:none"></div>
+      </div>
+
+      <div class="controls" style="margin-top:14px">
+        <button class="ctl" id="nextb" type="button" style="display:none">Next case →</button>
+        <button class="ctl sec" id="restart" type="button">Start over</button>
+      </div>
+    </div>
+    <div class="demo-foot">
+      Run <strong>at least one command</strong> before answering — that is the habit worth building.
+    </div>
+  </div>
+
+  <h2>The method</h2>
+
+  <ol>
+    <li>Does the <strong>object</strong> exist? — <code>kubectl get</code></li>
+    <li>Is the pod <strong>scheduled</strong>? — <code>Pending</code> means no node fits</li>
+    <li>Did the <strong>container start</strong>? — a <code>Waiting</code> reason tells you why not</li>
+    <li>Is it <strong>staying up</strong>? — the RESTARTS column</li>
+    <li>Is it <strong>Ready</strong>? — readiness gates traffic</li>
+    <li>Is it <strong>reachable</strong>? — <code>kubectl get endpointslices</code></li>
+    <li>Is it <strong>correct</strong>? — <code>kubectl logs</code></li>
+  </ol>
+
+  <p><strong>Stop at the first thing that is wrong.</strong> And read the <strong>Events</strong> at the bottom of
+     <code>kubectl describe</code> — that is where the answer usually is, and it is the part beginners skip.</p>
+
+  <div class="pagenav">
+    <a href="index.html"><span class="dir">&larr; Back</span><span class="ttl">All simulators</span></a>
+    <a class="next" href="../lesson.html?id=37-troubleshooting"><span class="dir">Read the lesson &rarr;</span><span class="ttl">Troubleshooting Kubernetes</span></a>
+  </div>
+
+  <a class="backhome" href="../index.html">&#8962; Back to all lessons</a>
+</article>
+</div>
+
+<script src="../assets/js/app.js?v=87a32c5d"></script>
+<script>
+(function () {
+  mountTopbar('interactive');
+
+  var CASES = [
+    {
+      brief: 'A developer says "my new service will not start". The pod has been there for four minutes.',
+      out: {
+        'get pods': 'NAME                      READY   STATUS    RESTARTS   AGE\nweb-6d8f9b7c4-2xk4n       0/1     <span class="warn">Pending</span>   0          4m12s',
+        'describe pod': 'Name:         web-6d8f9b7c4-2xk4n\nStatus:       <span class="warn">Pending</span>\nContainers:\n  web:\n    Image:      myrepo/web:2.1.0\n    Requests:\n      cpu:     <span class="warn">6</span>\n      memory:  8Gi\n\nEvents:\n  Type     Reason            Message\n  ----     ------            -------\n  <span class="warn">Warning  FailedScheduling</span>  0/4 nodes are available:\n    <span class="err">4 Insufficient cpu</span>.',
+        'logs': '<span class="dim">Error from server (BadRequest): container "web" in pod "web-6d8f9b7c4-2xk4n" is waiting to start: ContainerCreating</span>',
+        'get nodes': 'NAME     STATUS   ROLES    AGE   VERSION\nnode-1   Ready    &lt;none&gt;   9d    v1.30.2\nnode-2   Ready    &lt;none&gt;   9d    v1.30.2\nnode-3   Ready    &lt;none&gt;   9d    v1.30.2\nnode-4   Ready    &lt;none&gt;   9d    v1.30.2',
+        'get events': 'LAST SEEN   TYPE      REASON             OBJECT                        MESSAGE\n4m          <span class="warn">Warning</span>   FailedScheduling   pod/web-6d8f9b7c4-2xk4n       0/4 nodes are available: 4 Insufficient cpu.'
+      },
+      opts: [
+        'The image does not exist',
+        'The pod requests more CPU than any node has free',
+        'A taint is blocking scheduling',
+        'The readiness probe is failing'
+      ],
+      answer: 1,
+      why: 'The <code>FailedScheduling</code> event says <strong>4 Insufficient cpu</strong> — all four nodes were rejected for the same reason. The pod requests 6 cores; no node has that much <em>allocatable and unreserved</em>. Remember the scheduler compares your <strong>request</strong> to remaining capacity, never to actual usage. Fix: lower the request to something measured, or add a bigger node.'
+    },
+    {
+      brief: 'A deploy went out ten minutes ago. Users report intermittent errors and the rollout has not finished.',
+      out: {
+        'get pods': 'NAME                    READY   STATUS             RESTARTS   AGE\nweb-7f8a9c2d1-pp3xz     0/1     <span class="err">ImagePullBackOff</span>   0          9m\nweb-6d8f9b7c4-2xk4n     1/1     Running            0          3h\nweb-6d8f9b7c4-9wp1m     1/1     Running            0          3h\nweb-6d8f9b7c4-kk4qz     1/1     Running            0          3h',
+        'describe pod': 'Events:\n  Type     Reason     Message\n  ----     ------     -------\n  Normal   Pulling    Pulling image "myrepo/web:2.4.O"\n  <span class="err">Warning  Failed</span>     Failed to pull image "myrepo/web:2.4.O":\n     rpc error: code = NotFound desc = failed to pull and unpack image:\n     <span class="err">myrepo/web:2.4.O: not found</span>\n  <span class="err">Warning  Failed</span>     Error: ErrImagePull\n  Normal   BackOff    Back-off pulling image "myrepo/web:2.4.O"',
+        'logs': '<span class="dim">Error from server (BadRequest): container "web" in pod "web-7f8a9c2d1-pp3xz" is waiting to start: trying and failing to pull image</span>',
+        'get rs': 'NAME             DESIRED   CURRENT   READY   AGE\nweb-7f8a9c2d1    1         1         0       9m\nweb-6d8f9b7c4    3         3         3       3h',
+        'rollout status': 'Waiting for deployment "web" rollout to finish: 1 out of 4 new replicas have been updated...\n<span class="err">error: timed out waiting for the condition</span>'
+      },
+      opts: [
+        'The registry credentials expired',
+        'The image tag has a typo — a capital letter O instead of a zero',
+        'The node ran out of disk space',
+        'The Deployment selector is wrong'
+      ],
+      answer: 1,
+      why: 'Read the tag character by character: <code>2.4.<strong>O</strong></code> — that is a capital letter O, not a zero. The registry says <code>not found</code> rather than <code>unauthorized</code>, which rules out credentials. Note the good news: three old pods are still <code>Running</code>, so the site is up. That is <code>maxUnavailable: 0%</code> doing its job — the rollout stalled instead of destroying your service.'
+    },
+    {
+      brief: 'A pod has restarted 14 times in the last hour.',
+      out: {
+        'get pods': 'NAME                  READY   STATUS             RESTARTS      AGE\napi-5c9d8f7b6-mn4kp   0/1     <span class="err">CrashLoopBackOff</span>   14 (2m ago)   58m',
+        'logs': '<span class="dim">(the current container has produced no output — it has not started yet)</span>',
+        'logs --previous': '<span class="ok">2026-08-31T09:14:02Z INFO  starting api v3.1.0</span>\n2026-08-31T09:14:02Z INFO  connecting to postgres...\n<span class="err">2026-08-31T09:14:02Z FATAL missing required environment variable: DATABASE_URL</span>',
+        'describe pod': 'Containers:\n  api:\n    State:          Waiting\n      Reason:       <span class="err">CrashLoopBackOff</span>\n    Last State:     Terminated\n      Reason:       <span class="err">Error</span>\n      <span class="err">Exit Code:    1</span>\n    Environment Variables from:\n      api-config     ConfigMap  Optional: false\n\nEvents:\n  Warning  BackOff  Back-off restarting failed container',
+        'get cm': 'NAME         DATA   AGE\napi-config   <span class="warn">2</span>      6d'
+      },
+      opts: [
+        'The container was OOMKilled',
+        'A required environment variable is missing from the ConfigMap',
+        'The liveness probe is too aggressive',
+        'The image entrypoint does not exist'
+      ],
+      answer: 1,
+      why: '<code>kubectl logs --previous</code> is the whole answer: <code>FATAL missing required environment variable: DATABASE_URL</code>, exit code <strong>1</strong> (an application error, not 137/OOMKilled). The ConfigMap has only 2 keys. Note that plain <code>kubectl logs</code> showed nothing — the current container has not started yet. <strong>Always add <code>--previous</code> for a crash loop.</strong>'
+    },
+    {
+      brief: 'The frontend gets "connection refused" calling the checkout service. Both are Running.',
+      out: {
+        'get pods': 'NAME                      READY   STATUS    RESTARTS   AGE\ncheckout-6d8f-2xk4n       1/1     Running   0          2h\ncheckout-6d8f-9wp1m       1/1     Running   0          2h',
+        'get svc': 'NAME       TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)   AGE\ncheckout   ClusterIP   10.96.42.31    &lt;none&gt;        80/TCP    2h',
+        'get endpointslices': 'NAME               ADDRESSTYPE   PORTS   ENDPOINTS   AGE\ncheckout-x7k2p     IPv4          <span class="err">&lt;unset&gt;</span>   <span class="err">&lt;unset&gt;</span>     2h',
+        'describe svc': 'Name:              checkout\nSelector:          <span class="err">app=checkout-svc</span>\nType:              ClusterIP\nPort:              http  80/TCP\nTargetPort:        8000/TCP\n<span class="err">Endpoints:         &lt;none&gt;</span>',
+        'get pods --show-labels': 'NAME                  READY   STATUS    LABELS\ncheckout-6d8f-2xk4n   1/1     Running   <span class="warn">app=checkout</span>,pod-template-hash=6d8f\ncheckout-6d8f-9wp1m   1/1     Running   <span class="warn">app=checkout</span>,pod-template-hash=6d8f'
+      },
+      opts: [
+        'The pods are not Ready',
+        'The Service selector says app=checkout-svc but the pods are labelled app=checkout',
+        'targetPort is wrong',
+        'A NetworkPolicy is blocking the traffic'
+      ],
+      answer: 1,
+      why: 'The EndpointSlice is <strong>empty</strong> — always your first check for a Service problem. The Service selects <code>app=checkout-svc</code>; the pods carry <code>app=checkout</code>. One suffix of difference, and the Service matches nothing. The pods are perfectly healthy (<code>1/1 Running</code>), which is why this is so confusing when you only look at pods. <strong>Empty endpoints = selector mismatch, or pods not Ready.</strong>'
+    },
+    {
+      brief: 'A pod keeps dying. It has plenty of CPU headroom and the logs end mid-request.',
+      out: {
+        'get pods': 'NAME                    READY   STATUS    RESTARTS      AGE\nworker-8b7c6d5e-qq2ws   1/1     Running   <span class="err">7 (4m ago)</span>    2h',
+        'describe pod': 'Containers:\n  worker:\n    State:          Running\n    Last State:     Terminated\n      <span class="err">Reason:       OOMKilled</span>\n      <span class="err">Exit Code:    137</span>\n      Started:      Sat, 31 Aug 2026 09:02:11\n      Finished:     Sat, 31 Aug 2026 09:14:47\n    Limits:\n      <span class="warn">memory:  512Mi</span>\n    Requests:\n      cpu:     200m\n      memory:  256Mi',
+        'logs --previous': '2026-08-31T09:14:41Z INFO  processing batch 4821 (18000 rows)\n2026-08-31T09:14:44Z INFO  loading rows into memory\n<span class="dim">(output ends abruptly — no error, no stack trace)</span>',
+        'top pod': 'NAME                    CPU(cores)   MEMORY(bytes)\nworker-8b7c6d5e-qq2ws   84m          <span class="warn">498Mi</span>',
+        'get events': 'LAST SEEN   TYPE      REASON      OBJECT                       MESSAGE\n4m          Warning   <span class="err">OOMKilling</span>  pod/worker-8b7c6d5e-qq2ws    Memory cgroup out of memory: Killed process'
+      },
+      opts: [
+        'The application crashed with an unhandled exception',
+        'The container exceeded its memory limit and the kernel killed it',
+        'The liveness probe timed out',
+        'The node ran out of disk'
+      ],
+      answer: 1,
+      why: '<code>Reason: OOMKilled</code> with <code>Exit Code: 137</code> (128 + 9 = SIGKILL). The limit is 512Mi and <code>kubectl top</code> shows 498Mi — right at the ceiling. Note the logs end <strong>abruptly with no stack trace</strong>: that is the signature of an OOMKill, because the kernel kills the process instantly with no chance to log anything. Fix: raise the limit, reduce the batch size, or stream rather than loading everything into memory.'
+    },
+    {
+      brief: 'A service is Running with 3 replicas but users get 503s from the ingress.',
+      out: {
+        'get pods': 'NAME                   READY   STATUS    RESTARTS   AGE\napi-9f8e7d6c5-aa1bb    <span class="err">0/1</span>     Running   0          12m\napi-9f8e7d6c5-cc2dd    <span class="err">0/1</span>     Running   0          12m\napi-9f8e7d6c5-ee3ff    <span class="err">0/1</span>     Running   0          12m',
+        'describe pod': 'Containers:\n  api:\n    State:          Running\n    Ready:          <span class="err">False</span>\n    Readiness:      http-get http://:8080/ready delay=5s timeout=3s period=5s #failure=3\n\nConditions:\n  Type              Status\n  Initialized       True\n  <span class="err">Ready             False</span>\n  ContainersReady   <span class="err">False</span>\n\nEvents:\n  <span class="warn">Warning  Unhealthy</span>  Readiness probe failed: Get "http://10.244.1.9:8080/ready":\n     <span class="err">dial tcp 10.244.1.9:8080: connect: connection refused</span>',
+        'logs': '<span class="ok">2026-08-31T09:02:00Z INFO  api starting</span>\n2026-08-31T09:02:01Z INFO  <span class="warn">listening on 127.0.0.1:8080</span>\n2026-08-31T09:02:01Z INFO  ready to serve',
+        'exec -- ss -tlnp': 'State   Recv-Q  Send-Q   Local Address:Port    Peer Address:Port\nLISTEN  0       128      <span class="err">127.0.0.1:8080</span>          0.0.0.0:*',
+        'get endpointslices': 'NAME             ADDRESSTYPE   PORTS   ENDPOINTS   AGE\napi-k4m2p        IPv4          <span class="err">&lt;unset&gt;</span>   <span class="err">&lt;unset&gt;</span>     12m'
+      },
+      opts: [
+        'The Service selector is wrong',
+        'The app binds 127.0.0.1 instead of 0.0.0.0, so nothing outside the container can reach it',
+        'The readiness probe path is wrong',
+        'A NetworkPolicy blocks the kubelet'
+      ],
+      answer: 1,
+      why: '<code>ss -tlnp</code> is decisive: the app listens on <code>127.0.0.1:8080</code>, the container-local loopback. The kubelet probes from <strong>outside</strong> the container via the pod IP, so it gets <code>connection refused</code> — readiness fails, the pods never join the EndpointSlice, and the ingress has nowhere to send traffic (503). The maddening part is that <code>kubectl exec ... curl localhost:8080</code> would work perfectly. <strong>Bind <code>0.0.0.0</code>.</strong>'
+    },
+    {
+      brief: 'A Deployment with 3 replicas and a PVC. Only one pod ever starts.',
+      out: {
+        'get pods': 'NAME                    READY   STATUS              RESTARTS   AGE\ndb-7c8d9e0f1-aa1bb      1/1     Running             0          8m\ndb-7c8d9e0f1-cc2dd      0/1     <span class="err">ContainerCreating</span>   0          8m\ndb-7c8d9e0f1-ee3ff      0/1     <span class="err">ContainerCreating</span>   0          8m',
+        'describe pod': 'Events:\n  Type     Reason              Message\n  ----     ------              -------\n  Normal   Scheduled           Successfully assigned default/db-7c8d9e0f1-cc2dd to node-2\n  <span class="err">Warning  FailedAttachVolume</span>  Multi-Attach error for volume "pvc-8f3c2a1b"\n     <span class="err">Volume is already exclusively attached to one node and can\'t be attached to another</span>\n  Warning  FailedMount         Unable to attach or mount volumes: timed out waiting for the condition',
+        'get pvc': 'NAME      STATUS   VOLUME        CAPACITY   ACCESS MODES   STORAGECLASS   AGE\ndb-data   Bound    pvc-8f3c2a1b  20Gi       <span class="warn">RWO</span>            gp3            8m',
+        'get pods -o wide': 'NAME                  READY   STATUS              NODE\ndb-7c8d9e0f1-aa1bb    1/1     Running             <span class="ok">node-1</span>\ndb-7c8d9e0f1-cc2dd    0/1     ContainerCreating   <span class="err">node-2</span>\ndb-7c8d9e0f1-ee3ff    0/1     ContainerCreating   <span class="err">node-3</span>',
+        'get deploy -o yaml': 'spec:\n  replicas: <span class="warn">3</span>\n  template:\n    spec:\n      volumes:\n      - name: data\n        persistentVolumeClaim:\n          claimName: <span class="warn">db-data</span>     # ALL replicas share ONE claim'
+      },
+      opts: [
+        'The StorageClass is misconfigured',
+        'A Deployment with one RWO PVC cannot have more than one replica — it needs a StatefulSet',
+        'The nodes are out of disk',
+        'The CSI driver is not installed'
+      ],
+      answer: 1,
+      why: '<code>Multi-Attach error</code> is the unmistakable signature. All three replicas reference the <strong>same</strong> PVC, which is <code>ReadWriteOnce</code> — mountable by one <em>node</em> at a time. The first pod attached it on node-1; the others landed elsewhere and cannot. Fix: a <strong>StatefulSet with <code>volumeClaimTemplates</code></strong>, so every replica gets its own volume. A Deployment with a PVC only works at <code>replicas: 1</code>, and even then needs <code>strategy: Recreate</code>.'
+    },
+    {
+      brief: 'Everything broke five minutes after a platform change. Nothing can resolve anything.',
+      out: {
+        'get pods': 'NAME                    READY   STATUS    RESTARTS   AGE\napi-5c9d8f7b6-mn4kp     0/1     Running   0          5m\nweb-6d8f9b7c4-2xk4n     0/1     Running   0          5m\nworker-8b7c6d5e-qq2ws   0/1     Running   0          5m',
+        'logs': '2026-08-31T09:20:11Z ERROR failed to connect to postgres.prod.svc.cluster.local:5432\n<span class="err">   dial tcp: lookup postgres.prod.svc.cluster.local: Temporary failure in name resolution</span>\n2026-08-31T09:20:16Z ERROR retrying (attempt 12)',
+        'get netpol': 'NAME                    POD-SELECTOR   AGE\n<span class="warn">default-deny-all</span>        &lt;none&gt;         <span class="warn">5m</span>',
+        'describe netpol': 'Name:         default-deny-all\nSpec:\n  PodSelector:     &lt;none&gt; (Allowing the specific traffic to all pods in this namespace)\n  Allowing ingress traffic:\n    <span class="err">&lt;none&gt; (Selected pods are isolated for ingress connectivity)</span>\n  Allowing egress traffic:\n    <span class="err">&lt;none&gt; (Selected pods are isolated for egress connectivity)</span>\n  Policy Types: Ingress, Egress',
+        'exec -- nslookup': ';; connection timed out; no servers could be reached\n<span class="err">nslookup: can\'t resolve \'postgres\'</span>'
+      },
+      opts: [
+        'CoreDNS crashed',
+        'A default-deny-egress NetworkPolicy was applied without allowing DNS',
+        'The cluster DNS service IP changed',
+        'The nodes lost network connectivity'
+      ],
+      answer: 1,
+      why: 'A <code>default-deny-all</code> NetworkPolicy appeared five minutes ago with <strong>no egress rules</strong> — which blocks UDP/53 to CoreDNS, so every name lookup fails. Notice that the application error says "name resolution", with no mention of network policy anywhere. This is the single most common way to break a cluster with NetworkPolicies. <strong>Always ship the DNS allow rule in the same commit as the deny rule.</strong>'
+    },
+    {
+      brief: 'p99 latency tripled after a "safety" change. CPU graphs look completely normal.',
+      out: {
+        'top pod': 'NAME                   CPU(cores)   MEMORY(bytes)\napi-5c9d8f7b6-mn4kp    <span class="warn">198m</span>         410Mi',
+        'describe pod': 'Containers:\n  api:\n    Limits:\n      <span class="warn">cpu:     200m</span>\n      memory:  1Gi\n    Requests:\n      cpu:     200m\n      memory:  512Mi\n    State:   Running\n    Ready:   True\n    Restart Count: 0',
+        'exec -- cat cpu.stat': 'nr_periods     <span class="dim">14203</span>\n<span class="err">nr_throttled   13891</span>\n<span class="err">throttled_usec 402318000</span>',
+        'logs': '2026-08-31T09:30:02Z INFO  GET /orders 200 <span class="warn">1840ms</span>\n2026-08-31T09:30:03Z INFO  GET /orders 200 <span class="warn">2110ms</span>\n2026-08-31T09:30:04Z INFO  GET /orders 200 <span class="warn">1955ms</span>\n<span class="dim">(no errors, no timeouts — just slow)</span>',
+        'get events': '<span class="dim">&lt;none&gt;</span>'
+      },
+      opts: [
+        'The database is slow',
+        'The container is being CPU-throttled by its limit',
+        'Memory pressure is causing swapping',
+        'The pod is on an overloaded node'
+      ],
+      answer: 1,
+      why: '<code>nr_throttled 13891</code> out of <code>nr_periods 14203</code> — the container is frozen in <strong>98% of CPU periods</strong>. The limit is 200m and usage sits at 198m, so it constantly exhausts its quota and waits out the rest of each 100ms window. Average CPU graphs look "normal" precisely because it <em>is</em> using its full quota — that is the problem. No errors, no restarts, no events: just latency. Fix: raise or remove the CPU limit (<a href="../lesson.html?id=22-resources">Lesson 22</a>).'
+    },
+    {
+      brief: 'A namespace has been Terminating for over an hour. Nothing you delete makes progress.',
+      out: {
+        'get ns': 'NAME       STATUS        AGE\nlegacy     <span class="err">Terminating</span>   67m',
+        'get ns -o json': '"status": {\n  "conditions": [\n    {\n      "type": "NamespaceFinalizersRemaining",\n      "status": "True",\n      <span class="err">"message": "Some content in the namespace has finalizers remaining: monitoring.coreos.com/prometheus in 1 resource instances"</span>\n    }\n  ],\n  "phase": "Terminating"\n}',
+        'get all -n legacy': '<span class="dim">No resources found in legacy namespace.</span>',
+        'api-resources': 'NAME          NAMESPACED   KIND\nprometheuses  true         Prometheus\n\n<span class="warn">$ kubectl get prometheuses -n legacy</span>\nNAME       VERSION   AGE\nmain       v2.51.0   <span class="warn">89d</span>',
+        'get pods -A | grep operator': '<span class="dim">(no prometheus-operator pods found in any namespace)</span>'
+      },
+      opts: [
+        'The API server is overloaded',
+        'A Prometheus custom resource has a finalizer, and its operator is no longer installed',
+        'etcd lost quorum',
+        'A pod is stuck terminating'
+      ],
+      answer: 1,
+      why: 'The namespace status names it exactly: <code>finalizers remaining: monitoring.coreos.com/prometheus</code>. A <code>Prometheus</code> custom resource still exists, carrying a finalizer that only the prometheus-operator can remove — and the operator has been uninstalled. Note <code>kubectl get all</code> showed nothing, because <code>all</code> does not include custom resources. Correct fix: <strong>reinstall the operator</strong> so it cleans up properly. Force-stripping finalizers leaves orphaned cloud resources still billing you.'
+    }
+  ];
+
+  var idx = 0, solved = 0, cmdCount = 0, answered = false;
+
+  document.getElementById('total').textContent = CASES.length;
+
+  function load(i) {
+    idx = i; answered = false; cmdCount = 0;
+    var c = CASES[i];
+
+    document.getElementById('caseno').textContent = 'Case ' + (i + 1) + ' of ' + CASES.length;
+    document.getElementById('brief').innerHTML = '<strong>' + escHtml(c.brief) + '</strong>';
+    document.getElementById('term').innerHTML =
+      '<span class="dim">Run a command to investigate. Start with <span class="cmd">kubectl get pods</span>.</span>';
+    document.getElementById('explain').style.display = 'none';
+    document.getElementById('nextb').style.display = 'none';
+    document.getElementById('cmds').textContent = '0';
+
+    // commands
+    var bar = document.getElementById('cmdbar');
+    bar.innerHTML = '';
+    Object.keys(c.out).forEach(function (k) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'cmdbtn';
+      b.textContent = 'kubectl ' + k;
+      b.addEventListener('click', function () {
+        b.classList.add('used');
+        cmdCount++;
+        document.getElementById('cmds').textContent = cmdCount;
+        var term = document.getElementById('term');
+        term.innerHTML +=
+          (term.textContent.indexOf('Run a command') !== -1 ? '' : '\n\n') +
+          '<span class="cmd">$ kubectl ' + escHtml(k) + '</span>\n' + c.out[k];
+        if (term.textContent.indexOf('Run a command') !== -1) {
+          term.innerHTML = '<span class="cmd">$ kubectl ' + escHtml(k) + '</span>\n' + c.out[k];
+        }
+        term.scrollTop = term.scrollHeight;
+      });
+      bar.appendChild(b);
+    });
+
+    // options
+    var opts = document.getElementById('opts');
+    opts.innerHTML = '';
+    c.opts.forEach(function (o, n) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'opt';
+      b.innerHTML = '<span class="key">' + String.fromCharCode(65 + n) + '</span><span>' + escHtml(o) + '</span>';
+      b.addEventListener('click', function () { answer(n); });
+      opts.appendChild(b);
+    });
+  }
+
+  function answer(n) {
+    if (answered) return;
+    answered = true;
+    var c = CASES[idx];
+    var opts = document.getElementById('opts').children;
+
+    Array.prototype.forEach.call(opts, function (b, i) {
+      b.classList.add('locked');
+      if (i === c.answer) b.classList.add('correct');
+      else if (i === n) b.classList.add('wrong');
+    });
+
+    if (n === c.answer) solved++;
+    document.getElementById('score').textContent = solved;
+
+    var ex = document.getElementById('explain');
+    ex.innerHTML =
+      (n === c.answer
+        ? '<strong style="color:var(--green)">Correct.</strong> '
+        : '<strong style="color:var(--red)">Not quite.</strong> ') +
+      c.why +
+      (cmdCount === 0
+        ? '<br><br><em style="color:var(--amber)">You answered without running a command. On a real cluster, always look first.</em>'
+        : '');
+    ex.style.display = '';
+
+    var nb = document.getElementById('nextb');
+    if (idx < CASES.length - 1) {
+      nb.textContent = 'Next case →';
+      nb.style.display = '';
+      nb.onclick = function () { load(idx + 1); window.scrollTo({top: 0, behavior: 'smooth'}); };
+    } else {
+      nb.textContent = 'Start over';
+      nb.style.display = '';
+      nb.onclick = function () { solved = 0; document.getElementById('score').textContent = 0; load(0); };
+      ex.innerHTML += '<br><br><strong>Finished — ' + solved + ' of ' + CASES.length + ' correct.</strong> ' +
+        (solved === CASES.length
+          ? 'Every one. You can read Kubernetes failures.'
+          : 'Re-read <a href="../lesson.html?id=37-troubleshooting">Lesson 37</a> and try again.');
+    }
+  }
+
+  document.getElementById('restart').addEventListener('click', function () {
+    solved = 0; document.getElementById('score').textContent = 0; load(0);
+  });
+
+  load(0);
+  mountFooter();
+})();
+</script>
+</body>
+</html>

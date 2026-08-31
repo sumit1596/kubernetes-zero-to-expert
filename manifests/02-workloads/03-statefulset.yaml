@@ -1,0 +1,56 @@
+# A StatefulSet with per-pod storage and stable DNS.
+#   kubectl apply -f 03-statefulset.yaml
+#   kubectl get pods,pvc -l app=demo-sts
+#   kubectl exec demo-sts-1 -- cat /data/id.txt      # delete it, it comes back the same
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-sts
+spec:
+  clusterIP: None              # HEADLESS - required for per-pod DNS records
+  selector:
+    app: demo-sts
+  ports:
+    - port: 80
+      name: web
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: demo-sts
+spec:
+  serviceName: demo-sts        # MUST match the headless Service name above
+  replicas: 3
+  podManagementPolicy: OrderedReady   # or Parallel (more resilient)
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      partition: 0             # raise this for a canary: pods below it stay put
+  selector:
+    matchLabels: {app: demo-sts}
+  template:
+    metadata:
+      labels: {app: demo-sts}
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "echo \"I am $(hostname)\" > /data/id.txt; sleep 86400"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+  volumeClaimTemplates:        # one PVC PER POD: data-demo-sts-0, -1, -2
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 100Mi
+  # 1.27+: control what happens to PVCs. Choose deliberately - the default
+  # keeps them forever, which quietly accumulates cost.
+  persistentVolumeClaimRetentionPolicy:
+    whenScaled: Retain
+    whenDeleted: Retain

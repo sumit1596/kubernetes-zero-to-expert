@@ -1,0 +1,236 @@
+# ============================================================================
+# THE COMPLETE PRODUCTION MANIFEST
+#
+# Everything from the whole guide, in one file. Every block is annotated with
+# the lesson it comes from. This is the reference to copy from.
+#
+#   kubectl apply -f 01-full-production.yaml
+# ============================================================================
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: checkout
+  namespace: prod
+  annotations:
+    # Lesson 29 - a cloud identity with no static keys
+    eks.amazonaws.com/role-arn: arn:aws:iam::ACCOUNT_ID:role/checkout
+automountServiceAccountToken: false      # this app never calls the K8s API
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: checkout
+  namespace: prod
+  labels:
+    app: checkout
+    app.kubernetes.io/name: checkout
+    app.kubernetes.io/version: "2.3.1"
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: storefront
+    team: payments                        # Lesson 43 - cost attribution
+    cost-center: "4471"
+spec:
+  # replicas deliberately OMITTED - the HPA owns it (Lesson 26). Leaving it
+  # here means the HPA and your GitOps tool fight forever.
+  revisionHistoryLimit: 10                # Lesson 24 - enables rollback
+  progressDeadlineSeconds: 600
+  minReadySeconds: 10
+
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 0%                  # never lose capacity during a deploy
+
+  selector:
+    matchLabels:
+      app: checkout                       # IMMUTABLE - no version in here!
+
+  template:
+    metadata:
+      labels:
+        app: checkout
+      annotations:
+        prometheus.io/scrape: "true"      # Lesson 35
+        prometheus.io/port: "8000"
+        # Lesson 15 - a config change alters this hash, which alters the pod
+        # template, which triggers a rolling update automatically.
+        checksum/config: "REPLACE_WITH_SHA256_OF_CONFIG"
+    spec:
+      serviceAccountName: checkout
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60   # >= preStop + longest request
+      priorityClassName: production-critical
+
+      securityContext:                    # Lesson 31 - pod level
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+
+      # Lesson 25 - hard across zones, soft across hosts
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector: {matchLabels: {app: checkout}}
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector: {matchLabels: {app: checkout}}
+
+      dnsPolicy: ClusterFirst
+      dnsConfig:
+        options:
+          # Lesson 11 - the default ndots:5 causes FOUR DNS queries for every
+          # external hostname. This one line removes that amplification.
+          - name: ndots
+            value: "1"
+
+      containers:
+        - name: checkout
+          image: myrepo/checkout:2.3.1    # immutable tag, never :latest
+          imagePullPolicy: IfNotPresent
+
+          ports:
+            - name: http
+              containerPort: 8000
+
+          env:
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            # Lesson 22 - runtimes do not read cgroup limits by default
+            - name: GOMEMLIMIT
+              value: "900MiB"
+            - name: GOMAXPROCS
+              value: "2"
+          envFrom:
+            - configMapRef: {name: checkout-config}
+            - secretRef:    {name: checkout-secrets}
+
+          resources:                      # Lesson 22
+            requests:
+              cpu: 200m                   # p95 of MEASURED usage
+              memory: 512Mi
+            limits:
+              memory: 1Gi                 # peak x 1.3; memory is incompressible
+              # cpu deliberately omitted: CFS quota throttles even on an idle
+              # node, while requests already give fair sharing under contention.
+
+          # Lesson 23 - three probes, three completely different jobs
+          startupProbe:                   # protects a slow boot from liveness
+            httpGet: {path: /startup, port: http}
+            failureThreshold: 30
+            periodSeconds: 2              # up to 60s of grace
+          readinessProbe:                 # gates TRAFFIC. Checks dependencies.
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:                  # gates RESTARTS. Process ONLY -
+            httpGet: {path: /healthz, port: http}   # never dependencies, or a
+            periodSeconds: 10                       # DB blip restarts the fleet
+            timeoutSeconds: 3
+            failureThreshold: 3
+
+          lifecycle:
+            preStop:
+              exec:
+                # Lesson 40 - endpoint removal and SIGTERM happen in PARALLEL.
+                # This pause lets removal reach every node's kube-proxy before
+                # we stop listening. Without it: 502s on every deploy.
+                command: ["sh", "-c", "sleep 15"]
+
+          securityContext:                # Lesson 31 - container level
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+
+          volumeMounts:
+            - {name: tmp,   mountPath: /tmp}
+            - {name: cache, mountPath: /var/cache/app}
+
+      volumes:
+        - {name: tmp,   emptyDir: {sizeLimit: 100Mi}}
+        - {name: cache, emptyDir: {sizeLimit: 500Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: checkout
+  namespace: prod
+  labels: {app: checkout}
+spec:
+  type: ClusterIP                         # Lesson 11 - Ingress handles the edge
+  selector:
+    app: checkout
+  ports:
+    - name: http
+      port: 80                            # callers always use 80
+      targetPort: http                    # by NAME, so the app can change ports
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: checkout
+  namespace: prod
+spec:
+  minAvailable: 50%                       # a PERCENTAGE - never == replicas
+  selector:
+    matchLabels: {app: checkout}
+  unhealthyPodEvictionPolicy: AlwaysAllow
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: checkout
+  namespace: prod
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: checkout}
+  minReplicas: 3                          # 3 is the minimum for real HA
+  maxReplicas: 30
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 70}
+  behavior:                               # fast up, slow down
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies: [{type: Percent, value: 100, periodSeconds: 15}]
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies: [{type: Percent, value: 50, periodSeconds: 60}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: checkout
+  namespace: prod
+spec:
+  podSelector:
+    matchLabels: {app: checkout}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+      ports: [{protocol: TCP, port: 8000}]
+  egress:
+    # DNS first, always (Lesson 30)
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    # the database
+    - to: [{ipBlock: {cidr: 10.0.0.0/16}}]
+      ports: [{protocol: TCP, port: 5432}]

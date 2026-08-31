@@ -1,0 +1,17 @@
+# The simplest possible pod.
+#   kubectl apply -f 01-simple-pod.yaml
+#   kubectl get pod nginx -o wide
+#   kubectl delete pod nginx
+apiVersion: v1                 # Pod is a core object, so no group prefix
+kind: Pod
+metadata:
+  name: nginx                  # unique within the namespace
+  labels:
+    app: nginx                 # how Services and controllers will find it
+spec:
+  containers:
+    - name: nginx              # container name, unique within this pod
+      image: nginx:1.27        # pinned tag - never :latest
+      ports:
+        - containerPort: 80    # DOCUMENTATION ONLY; does not open anything
+          name: http

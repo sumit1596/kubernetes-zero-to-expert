@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pod Lifecycle · Kubernetes: Zero to Expert</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>&#9096;</text></svg>">
+<link rel="stylesheet" href="../assets/css/style.css?v=a8746339">
+<style>
+  .phases { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+  .phase {
+    padding: 8px 14px; border-radius: 9px; font-size: 13px; font-weight: 700;
+    border: 1.5px solid var(--border); background: var(--bg-elev); color: var(--text-faint);
+    transition: all .25s;
+  }
+  .phase.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  .phase.done { border-color: var(--green); color: var(--green); }
+
+  .stagegrid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); }
+  .stage {
+    border: 1.5px solid var(--border); border-radius: 10px; padding: 11px 12px;
+    background: var(--bg-elev); opacity: .42; transition: all .25s;
+  }
+  .stage.on   { opacity: 1; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .stage.done { opacity: 1; border-color: var(--green); }
+  .stage h4 { margin: 0 0 4px; font-size: 12.5px; font-weight: 700; }
+  .stage p  { margin: 0; font-size: 11.5px; color: var(--text-muted); line-height: 1.45; }
+  .stage .n { font-family: var(--mono); font-size: 10px; color: var(--text-faint); font-weight: 700; }
+  .stage.done .n { color: var(--green); }
+  .stage.on .n { color: var(--accent); }
+
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; font-family: var(--mono); font-size: 12.5px; margin: 14px 0; }
+  .kv dt { color: var(--text-faint); }
+  .kv dd { margin: 0; font-weight: 700; }
+  .kv dd.g { color: var(--green); } .kv dd.r { color: var(--red); }
+  .kv dd.a { color: var(--amber); } .kv dd.b { color: var(--cyan); }
+</style>
+</head>
+<body>
+
+<div class="layout" style="grid-template-columns:1fr">
+<article class="prose fade" style="max-width:960px">
+
+  <div class="crumbs">
+    <a href="../index.html">Home</a> <span>/</span>
+    <a href="index.html">Playground</a> <span>/</span>
+    <span>Pod Lifecycle</span>
+  </div>
+
+  <h1>From API object to running container — and back</h1>
+
+  <p class="muted">
+    Every stage the kubelet goes through, and what <code>kubectl get pods</code> shows at each one.
+    Including the shutdown race that causes 502s on every deploy.
+    This is <a href="../lesson.html?id=08-pods">Lesson 8</a>.
+  </p>
+
+  <div class="demo">
+    <div class="demo-head">Lifecycle</div>
+    <div class="demo-body">
+
+      <div class="controls">
+        <button class="ctl" id="play" type="button">▶ Play</button>
+        <button class="ctl sec" id="stepb" type="button">Step →</button>
+        <button class="ctl sec" id="resetb" type="button">Reset</button>
+        <select id="scenario" style="font:inherit;font-size:13px;padding:6px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-elev);color:var(--text)">
+          <option value="normal">Normal startup, then a graceful delete</option>
+          <option value="prestop">Graceful delete WITHOUT a preStop hook</option>
+          <option value="oom">OOMKilled and restarted</option>
+          <option value="initfail">An init container fails</option>
+        </select>
+      </div>
+
+      <div class="phases" id="phases">
+        <span class="phase" data-p="Pending">Pending</span>
+        <span class="phase" data-p="Running">Running</span>
+        <span class="phase" data-p="Succeeded">Succeeded</span>
+        <span class="phase" data-p="Failed">Failed</span>
+      </div>
+
+      <dl class="kv">
+        <dt>STATUS</dt>       <dd id="k-status">–</dd>
+        <dt>READY</dt>        <dd id="k-ready">–</dd>
+        <dt>RESTARTS</dt>     <dd id="k-restarts">0</dd>
+        <dt>receives traffic</dt> <dd id="k-traffic">–</dd>
+      </dl>
+
+      <div class="stagegrid" id="stages"></div>
+    </div>
+    <div class="demo-foot" id="foot">Press <strong>Play</strong> or step through.</div>
+  </div>
+
+  <h2>The four phases</h2>
+
+  <div class="tablewrap"><table>
+    <thead><tr><th>Phase</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>Pending</code></td><td>Accepted, not yet running — waiting to be scheduled, or pulling images</td></tr>
+      <tr><td><code>Running</code></td><td>Bound to a node, all containers created, at least one running</td></tr>
+      <tr><td><code>Succeeded</code></td><td>All containers exited 0 and will not restart (Jobs)</td></tr>
+      <tr><td><code>Failed</code></td><td>All containers terminated, at least one with a non-zero code</td></tr>
+      <tr><td><code>Unknown</code></td><td>The node stopped reporting</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="alert alert-important">
+    <div class="alert-title"><span aria-hidden="true">&#10024;</span>IMPORTANT</div>
+    <p><code>Running</code> does <strong>not</strong> mean working. A pod can be <code>Running</code> with a
+      failing readiness probe, in which case it receives <strong>no traffic at all</strong> — which is why
+      <code>kubectl get pods</code> shows <code>0/1</code> in the READY column next to
+      <code>Running</code> in STATUS. <strong>Always read the READY column.</strong></p>
+  </div>
+
+  <h2>The shutdown race</h2>
+
+  <p>Run the two graceful-delete scenarios back to back. Endpoint removal and <code>SIGTERM</code> happen
+     <strong>in parallel</strong>, and removal takes a second or two to propagate to every node's kube-proxy.
+     Without a <code>preStop</code> pause, traffic is still being routed to a pod that has already stopped
+     listening — a handful of connection-refused errors on every single deploy.</p>
+
+  <pre><code>lifecycle:
+  preStop:
+    exec:
+      command: ["sh", "-c", "sleep 15"]
+terminationGracePeriodSeconds: 60</code></pre>
+
+  <div class="pagenav">
+    <a href="index.html"><span class="dir">&larr; Back</span><span class="ttl">All simulators</span></a>
+    <a class="next" href="../lesson.html?id=08-pods"><span class="dir">Read the lesson &rarr;</span><span class="ttl">Pods — The Atom of Kubernetes</span></a>
+  </div>
+
+  <a class="backhome" href="../index.html">&#8962; Back to all lessons</a>
+</article>
+</div>
+
+<script src="../assets/js/app.js?v=87a32c5d"></script>
+<script>
+(function () {
+  mountTopbar('interactive');
+
+  var SC = {
+    normal: [
+      {n:'1', h:'Object created',    p:'Pending', s:'Pending', r:'0/1', tr:'no',
+       d:'The API server wrote the Pod to etcd. spec.nodeName is empty. Nothing is running.'},
+      {n:'2', h:'Scheduled',         p:'Pending', s:'Pending', r:'0/1', tr:'no',
+       d:'The scheduler filtered and scored nodes, then wrote spec.nodeName: node-2.'},
+      {n:'3', h:'Pod sandbox',       p:'Pending', s:'ContainerCreating', r:'0/1', tr:'no',
+       d:'The kubelet starts the pause container, which holds the network namespace open. The CNI assigns the pod IP.'},
+      {n:'4', h:'Image pull',        p:'Pending', s:'ContainerCreating', r:'0/1', tr:'no',
+       d:'Governed by imagePullPolicy. Failures here show as ErrImagePull then ImagePullBackOff.'},
+      {n:'5', h:'Init containers',   p:'Pending', s:'Init:0/1', r:'0/1', tr:'no',
+       d:'Run one at a time, in order, each to completion. Any failure restarts the whole pod.'},
+      {n:'6', h:'Containers start',  p:'Running', s:'Running', r:'0/1', tr:'no',
+       d:'App containers start in parallel. postStart hooks run. The phase is now Running — but READY is still 0/1.'},
+      {n:'7', h:'Startup probe',     p:'Running', s:'Running', r:'0/1', tr:'no',
+       d:'Liveness and readiness are suppressed until this passes once. Then it never runs again.'},
+      {n:'8', h:'Readiness passes',  p:'Running', s:'Running', r:'1/1', tr:'YES',
+       d:'The pod IP is added to the Service EndpointSlice. NOW it receives traffic.'},
+      {n:'9', h:'Delete requested',  p:'Running', s:'Terminating', r:'1/1', tr:'draining',
+       d:'Removed from EndpointSlice AND preStop starts — in parallel. New traffic stops being routed here.'},
+      {n:'10', h:'preStop hook',     p:'Running', s:'Terminating', r:'0/1', tr:'no',
+       d:'sleep 15 — deliberately pausing so endpoint removal reaches every node before we stop listening.'},
+      {n:'11', h:'SIGTERM',          p:'Running', s:'Terminating', r:'0/1', tr:'no',
+       d:'Sent to PID 1. The app stops accepting connections and finishes in-flight requests.'},
+      {n:'12', h:'Exited cleanly',   p:'Succeeded', s:'Terminated', r:'0/1', tr:'no',
+       d:'Exit code 0 before the grace period expired. No requests were dropped.'}
+    ],
+    prestop: [
+      {n:'1', h:'Running and ready', p:'Running', s:'Running', r:'1/1', tr:'YES',
+       d:'Serving traffic normally.'},
+      {n:'2', h:'Delete requested',  p:'Running', s:'Terminating', r:'1/1', tr:'YES',
+       d:'Endpoint removal begins — but it must propagate to every node kube-proxy, which takes 1–5 seconds.'},
+      {n:'3', h:'SIGTERM (immediate)', p:'Running', s:'Terminating', r:'0/1', tr:'STILL ARRIVING',
+       d:'No preStop hook, so SIGTERM lands immediately. The app closes its listener while some nodes still route here.', bad:true},
+      {n:'4', h:'Requests refused',  p:'Running', s:'Terminating', r:'0/1', tr:'ERRORS',
+       d:'Connection refused for every request that arrived in that window. Users see 502s.', bad:true},
+      {n:'5', h:'Exited',            p:'Succeeded', s:'Terminated', r:'0/1', tr:'no',
+       d:'Clean exit — but you dropped requests. This is the invisible cost of every deploy without a preStop hook.'}
+    ],
+    oom: [
+      {n:'1', h:'Running and ready', p:'Running', s:'Running', r:'1/1', tr:'YES',
+       d:'Serving traffic. Memory limit is 512Mi.'},
+      {n:'2', h:'Memory climbing',   p:'Running', s:'Running', r:'1/1', tr:'YES',
+       d:'A large batch is loaded into memory. Working set reaches 505Mi.'},
+      {n:'3', h:'OOMKilled',         p:'Running', s:'OOMKilled', r:'0/1', tr:'no',
+       d:'The cgroup limit was exceeded. The kernel SIGKILLs the process instantly — no stack trace, logs just stop.', bad:true},
+      {n:'4', h:'Restart',           p:'Running', s:'Running', r:'0/1', tr:'no', restart:1,
+       d:'restartPolicy: Always. The kubelet restarts the container. Exit code was 137 (128+9).'},
+      {n:'5', h:'Ready again',       p:'Running', s:'Running', r:'1/1', tr:'YES', restart:1,
+       d:'Back in service — until the next large batch. Fix the limit or the batch size, not the symptom.'},
+      {n:'6', h:'Backoff grows',     p:'Running', s:'CrashLoopBackOff', r:'0/1', tr:'no', restart:4,
+       d:'If it keeps happening: 10s, 20s, 40s, 80s… capped at 5 minutes. The pod is not stuck, it is waiting.', bad:true}
+    ],
+    initfail: [
+      {n:'1', h:'Scheduled',         p:'Pending', s:'Pending', r:'0/1', tr:'no',
+       d:'Assigned to node-2.'},
+      {n:'2', h:'Init container 1',  p:'Pending', s:'Init:0/2', r:'0/1', tr:'no',
+       d:'wait-for-db: polling postgres:5432 until it answers.'},
+      {n:'3', h:'Init 1 succeeded',  p:'Pending', s:'Init:1/2', r:'0/1', tr:'no',
+       d:'Exit 0. Moving to the next init container — they run strictly in order.'},
+      {n:'4', h:'Init container 2',  p:'Pending', s:'Init:1/2', r:'0/1', tr:'no',
+       d:'run-migrations: applying schema changes.'},
+      {n:'5', h:'Init 2 FAILED',     p:'Pending', s:'Init:Error', r:'0/1', tr:'no',
+       d:'Exit code 1. App containers were never created — the pod never reached Running.', bad:true},
+      {n:'6', h:'Whole pod restarts', p:'Pending', s:'Init:CrashLoopBackOff', r:'0/1', tr:'no', restart:1,
+       d:'Init containers re-run from the BEGINNING, including the one that already succeeded. Debug with: kubectl logs <pod> -c run-migrations', bad:true}
+    ]
+  };
+
+  var i = -1, timer = null, playing = false;
+
+  function steps() { return SC[document.getElementById('scenario').value]; }
+
+  function render() {
+    var S = steps();
+    var box = document.getElementById('stages');
+    box.innerHTML = '';
+    S.forEach(function (s, n) {
+      var d = document.createElement('div');
+      d.className = 'stage' + (n === i ? ' on' : n < i ? ' done' : '');
+      d.innerHTML = '<div class="n">' + s.n + '</div><h4>' + escHtml(s.h) + '</h4><p>' + escHtml(s.d) + '</p>';
+      box.appendChild(d);
+    });
+
+    var cur = i >= 0 ? S[i] : null;
+
+    document.querySelectorAll('.phase').forEach(function (p) {
+      p.classList.toggle('on', !!cur && p.dataset.p === cur.p);
+      p.classList.remove('done');
+    });
+
+    function set(id, v, cls) {
+      var el = document.getElementById(id);
+      el.textContent = v;
+      el.className = cls || '';
+    }
+    set('k-status',   cur ? cur.s : '–', cur ? (cur.bad ? 'r' : cur.s === 'Running' ? 'g' : 'a') : '');
+    set('k-ready',    cur ? cur.r : '–', cur && cur.r === '1/1' ? 'g' : 'a');
+    set('k-restarts', cur && cur.restart ? String(cur.restart) : '0', cur && cur.restart ? 'r' : '');
+    set('k-traffic',  cur ? cur.tr : '–',
+        cur ? (cur.tr === 'YES' ? 'g' : cur.tr === 'no' ? '' : 'r') : '');
+
+    document.getElementById('foot').innerHTML = cur
+      ? '<strong>' + escHtml(cur.h) + '</strong> — ' + escHtml(cur.d)
+      : 'Press <strong>Play</strong> or step through.';
+  }
+
+  function next() {
+    if (i >= steps().length - 1) { stop(); return false; }
+    i++; render(); return true;
+  }
+  function stop() { playing = false; clearTimeout(timer); document.getElementById('play').textContent = '▶ Play'; }
+  function play() {
+    if (playing) { stop(); return; }
+    if (i >= steps().length - 1) i = -1;
+    playing = true; document.getElementById('play').textContent = '⏸ Pause';
+    (function loop() {
+      if (!playing) return;
+      if (!next()) return;
+      timer = setTimeout(loop, 1300);
+    })();
+  }
+
+  document.getElementById('play').addEventListener('click', play);
+  document.getElementById('stepb').addEventListener('click', function () { stop(); next(); });
+  document.getElementById('resetb').addEventListener('click', function () { stop(); i = -1; render(); });
+  document.getElementById('scenario').addEventListener('change', function () { stop(); i = -1; render(); });
+
+  render();
+  mountFooter();
+})();
+</script>
+</body>
+</html>

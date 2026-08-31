@@ -1,0 +1,23 @@
+# Headless: no virtual IP, DNS returns pod IPs directly. For StatefulSets
+# and client-side load balancing.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cassandra
+spec:
+  clusterIP: None              # <- headless
+  selector: {app: cassandra}
+  ports:
+    - port: 9042
+      name: cql
+---
+# ExternalName: a DNS CNAME to something outside the cluster. Your app config
+# says "database" in every environment; each environment points somewhere else.
+apiVersion: v1
+kind: Service
+metadata:
+  name: database
+spec:
+  type: ExternalName
+  externalName: prod-db.example.com

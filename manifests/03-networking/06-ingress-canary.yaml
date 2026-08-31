@@ -1,0 +1,27 @@
+# Weighted traffic splitting with two annotations - no service mesh needed.
+# Apply this ALONGSIDE the stable Ingress with the same host and path.
+#
+#   kubectl annotate ingress checkout-canary \
+#     nginx.ingress.kubernetes.io/canary-weight="25" --overwrite
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: checkout-canary
+  annotations:
+    nginx.ingress.kubernetes.io/canary: "true"
+    nginx.ingress.kubernetes.io/canary-weight: "5"    # 5% of traffic
+    # Safer first step: route only requests carrying a header, so you can
+    # test with internal users before ANY public traffic is exposed.
+    # nginx.ingress.kubernetes.io/canary-by-header: "x-canary"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: api.example.com
+      http:
+        paths:
+          - path: /checkout
+            pathType: Prefix
+            backend:
+              service:
+                name: checkout-v2      # the NEW version
+                port: {number: 80}

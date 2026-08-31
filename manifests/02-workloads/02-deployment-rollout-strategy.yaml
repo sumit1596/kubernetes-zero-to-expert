@@ -1,0 +1,31 @@
+# Rollout strategy tuned for production: never lose capacity.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-safe
+spec:
+  replicas: 4
+  revisionHistoryLimit: 10     # how many old ReplicaSets to keep for rollback
+  progressDeadlineSeconds: 600 # mark Failed after 10 min with no progress
+  minReadySeconds: 10          # a new pod must stay Ready 10s before it counts
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%            # may temporarily exceed replicas by 25%
+      maxUnavailable: 0%       # NEVER drop below the desired available count
+  selector:
+    matchLabels: {app: web-safe}
+  template:
+    metadata:
+      labels: {app: web-safe}
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27
+          ports: [{containerPort: 80, name: http}]
+          readinessProbe:      # THE SAFETY BRAKE - without this, broken
+            httpGet:           # versions roll out completely
+              path: /
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3

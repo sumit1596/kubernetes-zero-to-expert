@@ -1,0 +1,19 @@
+# A pod with resource requests and limits - see Lesson 22.
+#   kubectl apply -f 02-pod-with-resources.yaml
+#   kubectl get pod resourced -o jsonpath='{.status.qosClass}{"\n"}'   # -> Burstable
+apiVersion: v1
+kind: Pod
+metadata:
+  name: resourced
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27
+      resources:
+        requests:              # SCHEDULING: what is reserved for you
+          cpu: 100m            # 100 millicores = 0.1 of a core
+          memory: 128Mi        # binary Mi, not decimal M
+        limits:                # ENFORCEMENT: the kernel's hard ceiling
+          memory: 256Mi        # exceed this -> OOMKilled (exit 137)
+          # cpu deliberately omitted: CPU limits throttle even on an idle
+          # node, while requests already give fair sharing under contention.

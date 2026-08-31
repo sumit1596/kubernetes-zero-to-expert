@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Probe Simulator · Kubernetes: Zero to Expert</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>&#9096;</text></svg>">
+<link rel="stylesheet" href="../assets/css/style.css?v=a8746339">
+<style>
+  .track { margin-bottom: 16px; }
+  .track h4 {
+    margin: 0 0 5px; font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--text-faint); display: flex; justify-content: space-between; align-items: baseline;
+  }
+  .track h4 span { font-family: var(--mono); font-size: 11px; text-transform: none; letter-spacing: 0; }
+
+  .lane {
+    display: flex; gap: 2px; height: 26px; align-items: stretch;
+    background: var(--bg-sunken); border-radius: 6px; padding: 3px; overflow: hidden;
+  }
+  .tick { flex: 1 1 0; min-width: 3px; border-radius: 2px; background: var(--border); transition: background .15s; }
+  .tick.pass { background: var(--green); }
+  .tick.fail { background: var(--red); }
+  .tick.skip { background: var(--border); opacity: .4; }
+  .tick.act  { background: var(--purple); }
+  .tick.now  { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+  .statebar { display: flex; gap: 10px; flex-wrap: wrap; margin: 4px 0 16px; }
+  .badge {
+    font-size: 12px; font-weight: 700; padding: 6px 13px; border-radius: 8px;
+    border: 1.5px solid var(--border); background: var(--bg-elev); color: var(--text-muted);
+  }
+  .badge.good { border-color: var(--green); background: var(--green-soft); color: var(--green); }
+  .badge.bad  { border-color: var(--red);   background: var(--red-soft);   color: var(--red); }
+  .badge.warn { border-color: var(--amber); background: var(--amber-soft); color: var(--amber); }
+
+  .clock { font-family: var(--mono); font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-faint); margin-top: 6px; }
+  .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+</style>
+</head>
+<body>
+
+<div class="layout" style="grid-template-columns:1fr">
+<article class="prose fade" style="max-width:1000px">
+
+  <div class="crumbs">
+    <a href="../index.html">Home</a> <span>/</span>
+    <a href="index.html">Playground</a> <span>/</span>
+    <span>Probe Simulator</span>
+  </div>
+
+  <h1>Liveness restarts. Readiness withholds traffic.</h1>
+
+  <p class="muted">
+    Same failing endpoint, two completely different outcomes. Run the scenarios below and watch the
+    timelines diverge. This is <a href="../lesson.html?id=23-probes">Lesson 23</a>.
+  </p>
+
+  <div class="demo">
+    <div class="demo-head">Scenario</div>
+    <div class="demo-body">
+
+      <div class="controls">
+        <button class="ctl" id="run" type="button">▶ Run</button>
+        <button class="ctl sec" id="stopb" type="button">Stop</button>
+        <select id="scenario" style="font:inherit;font-size:13px;padding:6px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-elev);color:var(--text)">
+          <option value="healthy">Healthy app — everything passes</option>
+          <option value="slowboot">Slow boot, NO startup probe — the classic crash loop</option>
+          <option value="slowboot-fixed">Slow boot, WITH a startup probe</option>
+          <option value="dbblip">Database blip, dependency in READINESS (correct)</option>
+          <option value="dbblip-bad">Database blip, dependency in LIVENESS (the cascade)</option>
+          <option value="deadlock">Real deadlock — liveness earns its keep</option>
+        </select>
+        <span class="field">Speed <input type="range" id="speed" min="40" max="360" value="140" step="20"></span>
+      </div>
+
+      <div style="display:flex;gap:20px;align-items:baseline;flex-wrap:wrap;margin-bottom:10px">
+        <div><span class="clock" id="clock">0s</span></div>
+        <div class="statebar">
+          <span class="badge" id="b-phase">Pending</span>
+          <span class="badge" id="b-ready">READY 0/1</span>
+          <span class="badge" id="b-restarts">RESTARTS 0</span>
+          <span class="badge" id="b-traffic">no traffic</span>
+        </div>
+      </div>
+
+      <div class="track">
+        <h4>Application health <span id="lbl-app"></span></h4>
+        <div class="lane" id="lane-app"></div>
+      </div>
+
+      <div class="track">
+        <h4>Startup probe <span id="lbl-startup">failureThreshold 15 × period 2s = 30s of grace</span></h4>
+        <div class="lane" id="lane-startup"></div>
+      </div>
+
+      <div class="track">
+        <h4>Readiness probe <span id="lbl-ready">period 5s · failureThreshold 3 → 15s to shed traffic</span></h4>
+        <div class="lane" id="lane-ready"></div>
+      </div>
+
+      <div class="track">
+        <h4>Liveness probe <span id="lbl-live">period 5s · failureThreshold 3 → 15s to restart</span></h4>
+        <div class="lane" id="lane-live"></div>
+      </div>
+
+      <div class="legend">
+        <span><i style="background:var(--green)"></i>pass</span>
+        <span><i style="background:var(--red)"></i>fail</span>
+        <span><i style="background:var(--purple)"></i>action taken</span>
+        <span><i style="background:var(--border)"></i>not running</span>
+      </div>
+    </div>
+    <div class="demo-foot" id="story">Pick a scenario and press <strong>Run</strong>.</div>
+  </div>
+
+  <h2>The three probes</h2>
+
+  <div class="tablewrap"><table>
+    <thead><tr><th>Probe</th><th>Question</th><th>On failure</th><th>Should check</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Startup</strong></td><td>Finished booting?</td><td>Restart, after the threshold</td><td>Same as liveness</td></tr>
+      <tr><td><strong>Readiness</strong></td><td>Can I serve <em>now</em>?</td><td><strong>Remove from endpoints.</strong> No restart.</td><td>DB, pool, shutdown flag</td></tr>
+      <tr><td><strong>Liveness</strong></td><td>Am I fundamentally broken?</td><td><strong>Restart the container.</strong></td><td>The process only — never dependencies</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="alert alert-caution">
+    <div class="alert-title"><span aria-hidden="true">&#128721;</span>CAUTION</div>
+    <p>Run the two <strong>database blip</strong> scenarios back to back. Same 20-second outage, same failing
+      check — but in liveness it restarts every pod simultaneously, they cold-start, storm the recovering
+      database, and knock it over again. You converted a blip into a self-sustaining outage.</p>
+    <p><strong>Dependencies in readiness. Never in liveness.</strong></p>
+  </div>
+
+  <div class="alert alert-tip">
+    <div class="alert-title"><span aria-hidden="true">&#128161;</span>TIP</div>
+    <p>Time to detect a failure = <code>periodSeconds × failureThreshold</code>. Too tight and a GC pause
+      restarts a healthy pod; too loose and you serve errors for a minute. 15–30 seconds for liveness is a
+      reasonable starting point, and being generous costs less than being aggressive.</p>
+  </div>
+
+  <div class="pagenav">
+    <a href="index.html"><span class="dir">&larr; Back</span><span class="ttl">All simulators</span></a>
+    <a class="next" href="../lesson.html?id=23-probes"><span class="dir">Read the lesson &rarr;</span><span class="ttl">Probes: Liveness, Readiness, Startup</span></a>
+  </div>
+
+  <a class="backhome" href="../index.html">&#8962; Back to all lessons</a>
+</article>
+</div>
+
+<script src="../assets/js/app.js?v=87a32c5d"></script>
+<script>
+(function () {
+  mountTopbar('interactive');
+
+  var TICKS = 60;              // 60 seconds of simulated time
+  var PERIOD = 5;              // probe period in seconds
+  var THRESH = 3;              // failureThreshold
+  var STARTUP_PERIOD = 2, STARTUP_THRESH = 15;
+
+  var SCEN = {
+    healthy: {
+      label: 'app is healthy from t=2s',
+      startup: false,
+      appHealthy: function (t) { return t >= 2; },
+      livenessChecksDb: false,
+      dbDown: function () { return false; },
+      story: 'Everything passes. The pod becomes Ready at about 5 seconds and stays there. Zero restarts.'
+    },
+    slowboot: {
+      label: 'app needs 35s to boot; NO startup probe',
+      startup: false,
+      appHealthy: function (t) { return t >= 35; },
+      livenessChecksDb: false,
+      dbDown: function () { return false; },
+      story: 'The app needs 35 seconds to boot. Liveness fails 3 times in a row by t=15s and RESTARTS it — ' +
+             'before it ever finished starting. It restarts forever. A perfectly healthy application in an ' +
+             'infinite crash loop, caused entirely by probe configuration.'
+    },
+    'slowboot-fixed': {
+      label: 'app needs 35s to boot; startup probe gives 30s+ of grace',
+      startup: true,
+      appHealthy: function (t) { return t >= 35; },
+      livenessChecksDb: false,
+      dbDown: function () { return false; },
+      story: 'Identical application. The startup probe suppresses liveness and readiness until the app is up, ' +
+             'so the aggressive liveness settings only apply AFTER a successful start. Zero restarts. ' +
+             'This is the entire reason startup probes exist.'
+    },
+    dbblip: {
+      label: 'DB down 20s→40s; readiness checks the DB',
+      startup: false,
+      appHealthy: function (t) { return t >= 2; },
+      readinessChecksDb: true,
+      livenessChecksDb: false,
+      dbDown: function (t) { return t >= 20 && t < 40; },
+      story: 'The database is down for 20 seconds. Readiness fails, so the pod is REMOVED FROM ENDPOINTS — ' +
+             'users get a clean 503 instead of timeouts, and the process stays warm. When the database ' +
+             'returns, readiness passes and traffic resumes automatically. Zero restarts. This is correct.'
+    },
+    'dbblip-bad': {
+      label: 'DB down 20s→40s; LIVENESS checks the DB',
+      startup: false,
+      appHealthy: function (t) { return t >= 2; },
+      readinessChecksDb: false,
+      livenessChecksDb: true,
+      dbDown: function (t) { return t >= 20 && t < 40; },
+      story: 'Same 20-second database blip. But liveness checks the database, so the container is KILLED and ' +
+             'restarted — and every other pod in the deployment does the same thing at the same moment. ' +
+             'They all cold-start and slam the recovering database with connection storms. ' +
+             'A 20-second blip just became a cluster-wide outage that sustains itself.'
+    },
+    deadlock: {
+      label: 'app deadlocks at t=25s and never recovers',
+      startup: false,
+      appHealthy: function (t) { return t >= 2 && t < 25; },
+      livenessChecksDb: false,
+      dbDown: function () { return false; },
+      story: 'The process is alive but its event loop is wedged — it will never recover on its own. ' +
+             'This is the ONE case liveness is genuinely for: a restart actually fixes it. ' +
+             'Note it takes 15 seconds (period 5 × threshold 3) to detect and act.'
+    }
+  };
+
+  var timer = null, t = 0, running = false;
+  var st;
+
+  function reset() {
+    t = 0;
+    st = {
+      restarts: 0, ready: false, started: false,
+      readyFails: 0, liveFails: 0, startupFails: 0,
+      containerStart: 0, phase: 'Pending',
+      app: [], startup: [], readyL: [], liveL: []
+    };
+    render();
+    document.getElementById('story').innerHTML = 'Pick a scenario and press <strong>Run</strong>.';
+  }
+
+  function lanes() {
+    return {
+      app:     document.getElementById('lane-app'),
+      startup: document.getElementById('lane-startup'),
+      ready:   document.getElementById('lane-ready'),
+      live:    document.getElementById('lane-live')
+    };
+  }
+
+  function render() {
+    var L = lanes();
+    function paint(el, arr) {
+      el.innerHTML = '';
+      for (var i = 0; i < TICKS; i++) {
+        var d = document.createElement('span');
+        d.className = 'tick ' + (arr[i] || 'skip') + (i === t - 1 && running ? ' now' : '');
+        el.appendChild(d);
+      }
+    }
+    paint(L.app, st.app);
+    paint(L.startup, st.startup);
+    paint(L.ready, st.readyL);
+    paint(L.live, st.liveL);
+
+    document.getElementById('clock').textContent = t + 's';
+
+    var ph = document.getElementById('b-phase');
+    ph.textContent = st.phase;
+    ph.className = 'badge ' + (st.phase === 'Running' ? 'good' : st.phase === 'CrashLoopBackOff' ? 'bad' : '');
+
+    var rd = document.getElementById('b-ready');
+    rd.textContent = 'READY ' + (st.ready ? '1/1' : '0/1');
+    rd.className = 'badge ' + (st.ready ? 'good' : 'warn');
+
+    var rs = document.getElementById('b-restarts');
+    rs.textContent = 'RESTARTS ' + st.restarts;
+    rs.className = 'badge ' + (st.restarts > 0 ? 'bad' : '');
+
+    var tr = document.getElementById('b-traffic');
+    tr.textContent = st.ready ? 'receiving traffic' : 'no traffic';
+    tr.className = 'badge ' + (st.ready ? 'good' : 'warn');
+
+    var s = SCEN[document.getElementById('scenario').value];
+    document.getElementById('lbl-app').textContent = s.label;
+    document.getElementById('lbl-startup').textContent = s.startup
+      ? 'ENABLED — period 2s × threshold 15 = 30s of grace'
+      : 'not configured';
+  }
+
+  function step() {
+    var s = SCEN[document.getElementById('scenario').value];
+    if (t >= TICKS) { stop(); return; }
+
+    var age = t - st.containerStart;                 // seconds since this container started
+    var healthy = s.appHealthy(age);
+    var db = !s.dbDown(t);
+
+    st.app[t] = healthy ? 'pass' : 'fail';
+    if (st.phase === 'Pending' && t >= 1) st.phase = 'Running';
+
+    /* ---- startup probe ---- */
+    var startupGating = s.startup && !st.started;
+    if (s.startup) {
+      if (!st.started && age % STARTUP_PERIOD === 0) {
+        if (healthy) { st.started = true; st.startup[t] = 'act'; }
+        else { st.startupFails++; st.startup[t] = 'fail';
+               if (st.startupFails >= STARTUP_THRESH) { restart('startup probe failed ' + STARTUP_THRESH + ' times'); return; } }
+      } else if (!st.started) {
+        st.startup[t] = 'skip';
+      }
+    }
+
+    /* ---- readiness ---- */
+    if (!startupGating && age % PERIOD === 0) {
+      var rOk = healthy && (s.readinessChecksDb ? db : true);
+      if (rOk) {
+        st.readyFails = 0;
+        st.ready = true;
+        st.readyL[t] = 'pass';
+      } else {
+        st.readyFails++;
+        st.readyL[t] = 'fail';
+        if (st.readyFails >= THRESH && st.ready) {
+          st.ready = false;
+          st.readyL[t] = 'act';
+        }
+      }
+    }
+
+    /* ---- liveness ---- */
+    if (!startupGating && age % PERIOD === 0) {
+      var lOk = healthy && (s.livenessChecksDb ? db : true);
+      if (lOk) {
+        st.liveFails = 0;
+        st.liveL[t] = 'pass';
+      } else {
+        st.liveFails++;
+        st.liveL[t] = 'fail';
+        if (st.liveFails >= THRESH) {
+          st.liveL[t] = 'act';
+          restart('liveness probe failed ' + THRESH + ' times');
+          return;
+        }
+      }
+    }
+
+    t++;
+    render();
+  }
+
+  function restart(why) {
+    st.restarts++;
+    st.ready = false;
+    st.started = false;
+    st.readyFails = st.liveFails = st.startupFails = 0;
+    st.containerStart = t + 1;
+    st.phase = st.restarts >= 2 ? 'CrashLoopBackOff' : 'Running';
+    t++;
+    render();
+    document.getElementById('story').innerHTML =
+      '<strong style="color:var(--red)">Container restarted</strong> at t=' + t + 's — ' + why + '. ' +
+      'Restart count is now ' + st.restarts + '.';
+  }
+
+  function run() {
+    if (running) return;
+    if (t >= TICKS) reset();
+    running = true;
+    document.getElementById('story').innerHTML =
+      escHtml(SCEN[document.getElementById('scenario').value].story);
+    tick();
+  }
+  function tick() {
+    if (!running) return;
+    step();
+    if (t < TICKS) timer = setTimeout(tick, +document.getElementById('speed').value);
+    else { stop(); finish(); }
+  }
+  function stop() { running = false; clearTimeout(timer); render(); }
+
+  function finish() {
+    var s = SCEN[document.getElementById('scenario').value];
+    document.getElementById('story').innerHTML =
+      escHtml(s.story) +
+      '<br><br><strong>Result after 60s:</strong> ' + st.restarts + ' restart' + (st.restarts === 1 ? '' : 's') +
+      ', currently ' + (st.ready ? 'READY and serving traffic' : 'NOT ready — receiving no traffic') + '.';
+  }
+
+  document.getElementById('run').addEventListener('click', run);
+  document.getElementById('stopb').addEventListener('click', stop);
+  document.getElementById('scenario').addEventListener('change', function () { stop(); reset(); });
+
+  reset();
+  mountFooter();
+})();
+</script>
+</body>
+</html>

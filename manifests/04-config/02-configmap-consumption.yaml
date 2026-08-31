@@ -1,0 +1,48 @@
+# All four ways to consume a ConfigMap, in one pod.
+#   kubectl apply -f 01-configmap.yaml -f 02-configmap-consumption.yaml
+#   sleep 4 && kubectl logs config-demo
+apiVersion: v1
+kind: Pod
+metadata:
+  name: config-demo
+spec:
+  restartPolicy: Never
+  containers:
+    - name: demo
+      image: busybox:1.36
+      command:
+        - sh
+        - -c
+        - |
+          echo "=== 1. single env var ==="; echo "LOG_LEVEL=$LOG_LEVEL"
+          echo "=== 2. envFrom (prefixed) ==="; env | grep ^CFG_ | sort
+          echo "    NOTE: CFG_config.json is MISSING - envFrom silently skips"
+          echo "    keys that are not valid env var names (dots, dashes)."
+          echo "=== 3. mounted directory ==="; ls -la /etc/demo/
+          echo "=== 4. subPath single file ==="; head -3 /etc/nginx/conf.d/app.conf
+          sleep 300
+      env:
+        # 1. One specific key -> one env var. Explicit and readable.
+        - name: LOG_LEVEL
+          valueFrom:
+            configMapKeyRef: {name: app-config, key: LOG_LEVEL}
+      envFrom:
+        # 2. Every key -> env vars. Concise, but invisible in the manifest.
+        - configMapRef: {name: app-config}
+          prefix: CFG_
+      volumeMounts:
+        # 3. As a DIRECTORY: every key becomes a file. These DO update
+        #    (within ~60s) when the ConfigMap changes.
+        - name: cfg
+          mountPath: /etc/demo
+          readOnly: true
+        # 4. subPath: ONE file into an existing directory, without hiding
+        #    the other files there. WARNING: subPath mounts NEVER update.
+        - name: cfg
+          mountPath: /etc/nginx/conf.d/app.conf
+          subPath: nginx.conf
+  volumes:
+    - name: cfg
+      configMap:
+        name: app-config
+        defaultMode: 0444
